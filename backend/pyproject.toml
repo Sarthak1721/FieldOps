@@ -1,0 +1,24 @@
+# ---------------------------------------------------------------------------
+# Tool configuration lives in ONE file, at the project root, in TOML.
+# This is the modern Python standard (PEP 518/621) and replaces the old
+# pile of setup.cfg / .flake8 / pytest.ini / .isort.cfg files.
+# ---------------------------------------------------------------------------
+
+[tool.pytest.ini_options]
+# Where pytest looks for tests.
+testpaths = ["tests"]
+# Add the backend/ directory to sys.path so `from app.main import ...` works
+# when you run plain `pytest` from backend/.
+pythonpath = ["."]
+# -q  quiet output
+# --strict-markers  a typo'd @pytest.mark.foo becomes an error, not a silent skip
+addopts = "-q --strict-markers"
+
+[tool.ruff]
+line-length = 88          # Black's default; long enough to read, short enough to diff
+target-version = "py311"
+
+[tool.ruff.lint]
+# E/W pycodestyle, F pyflakes, I import sorting, B bugbear (real bug patterns),
+# UP pyupgrade (modernise syntax), N naming conventions.
+select = ["E", "W", "F", "I", "B", "UP", "N"]

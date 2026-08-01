@@ -1,0 +1,87 @@
+# FieldOps AI
+
+Industrial asset inspection & maintenance assistant.
+
+Field technicians log inspections against industrial assets (pumps, compressors,
+valves). Equipment manuals are uploaded as PDFs and indexed into a vector store.
+An LLM then answers operational questions — *"why is bearing temperature high on
+PUMP-014?"* — grounded in both the manual text and that asset's inspection history.
+
+## Stack
+
+| Layer     | Choice                                      |
+|-----------|---------------------------------------------|
+| API       | FastAPI + Pydantic v2                       |
+| Database  | PostgreSQL + SQLAlchemy 2.x + Alembic       |
+| Vectors   | pgvector (inside the same Postgres)         |
+| AI        | LangChain (retrieval + prompt orchestration)|
+| Auth      | JWT access/refresh tokens, bcrypt hashing   |
+| Frontend  | React + Vite + Tailwind CSS                 |
+| Testing   | pytest                                      |
+| CI/CD     | GitHub Actions                              |
+| Packaging | Docker + docker-compose                     |
+
+## Architecture
+
+Strict one-way dependency flow. A layer may only call the layer below it.
+
+```
+HTTP request
+    │
+    ▼
+Router      app/api/v1/routes/   HTTP concerns only: URL, status, schemas
+    │
+    ▼
+Service     app/services/        business rules, orchestration, transactions
+    │
+    ▼
+Repository  app/repositories/    the only place SQL / ORM queries live
+    │
+    ▼
+Database    PostgreSQL
+```
+
+Cross-cutting, usable from anywhere: `app/core/` (config, logging, security),
+`app/schemas/` (API contracts), `app/models/` (ORM tables).
+
+## Local setup (Windows / PowerShell)
+
+```powershell
+cd D:\Projects\fieldops-ai\backend
+
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+
+pip install --upgrade pip
+pip install -r requirements-dev.txt
+
+Copy-Item .env.example .env
+```
+
+Run the server:
+
+```powershell
+uvicorn app.main:app --reload
+```
+
+* API:  http://127.0.0.1:8000/api/v1/health
+* Docs: http://127.0.0.1:8000/docs
+
+Run the checks:
+
+```powershell
+pytest          # tests
+ruff check .    # lint
+ruff format .   # format
+```
+
+## Project status
+
+- [x] Phase 1 — scaffolding, config, logging, health endpoint, first tests
+- [ ] Phase 2 — PostgreSQL, SQLAlchemy, Alembic migrations
+- [ ] Phase 3 — assets CRUD through the full layer stack
+- [ ] Phase 4 — auth: JWT, bcrypt, roles
+- [ ] Phase 5 — inspections, relationships, pagination, filtering
+- [ ] Phase 6 — PDF upload, chunking, embeddings, pgvector, RAG
+- [ ] Phase 7 — React + Vite + Tailwind frontend
+- [ ] Phase 8 — Docker, GitHub Actions, deployment

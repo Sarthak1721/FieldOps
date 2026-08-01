@@ -1,0 +1,13 @@
+# ---------------------------------------------------------------------------
+# DEVELOPMENT dependencies — needed to test, lint and format the code.
+# These are NOT installed on the production server.
+#
+# The first line pulls in the runtime deps too, so a developer only ever
+# needs to run:  pip install -r requirements-dev.txt
+# ---------------------------------------------------------------------------
+
+-r requirements.txt
+
+pytest==8.3.4     # test runner
+httpx==0.28.1     # HTTP client; FastAPI's TestClient is built on it
+ruff==0.8.6       # linter + formatter (replaces flake8 + isort + black)

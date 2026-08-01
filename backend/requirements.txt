@@ -1,0 +1,13 @@
+# ---------------------------------------------------------------------------
+# RUNTIME dependencies — everything the app needs to actually serve traffic.
+# These get installed in production. Keep this list as small as possible.
+#
+# We add packages here ONLY when the feature that needs them is being built.
+# Never pre-install "stuff we might need later" — every dependency is a
+# security surface, a build-time cost, and a future upgrade chore.
+# ---------------------------------------------------------------------------
+
+fastapi==0.115.6          # web framework: routing, validation, OpenAPI docs
+uvicorn[standard]==0.34.0 # ASGI server that actually runs the app
+pydantic==2.10.4          # data validation + serialization engine
+pydantic-settings==2.7.0  # reads/validates environment variables into a class
