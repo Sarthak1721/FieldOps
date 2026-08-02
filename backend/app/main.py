@@ -50,7 +50,11 @@ def create_app() -> FastAPI:
 
     app = FastAPI(
         title=settings.PROJECT_NAME,
-        version="0.1.0",
+        # Note: create_app() is NOT inside a request, so there is no
+        # FastAPI dependency system available here. We call get_settings()
+        # directly. Inside a route handler we use Depends() instead —
+        # that is what makes handlers overridable in tests.
+        version=settings.APP_VERSION,
         description="Industrial asset inspection & maintenance assistant.",
         docs_url=settings.docs_url,       # None in production
         redoc_url=None,                   # one docs UI is enough

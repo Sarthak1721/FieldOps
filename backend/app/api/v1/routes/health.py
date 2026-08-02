@@ -45,5 +45,5 @@ async def health(
     return HealthResponse(
         service=settings.PROJECT_NAME,
         environment=settings.ENVIRONMENT,
-        version="0.1.0",
+        version=settings.APP_VERSION,
     )

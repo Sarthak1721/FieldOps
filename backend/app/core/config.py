@@ -8,6 +8,7 @@ os.environ directly — everything goes through the Settings object below.
 from functools import lru_cache
 from typing import Literal
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -18,9 +19,10 @@ class Settings(BaseSettings):
       1. reads the `.env` file,
       2. overlays any real OS environment variables (they win),
       3. coerces every value to the annotated Python type,
-      4. raises ValidationError immediately if anything is missing or invalid.
+      4. runs our custom validators,
+      5. raises ValidationError immediately if anything is wrong.
 
-    Step 4 is the whole point: the app refuses to start with bad config
+    Steps 4-5 are the whole point: the app refuses to start with bad config
     instead of exploding at 3am on the one code path that reads it.
     """
 
@@ -33,6 +35,7 @@ class Settings(BaseSettings):
 
     # --- Identity -----------------------------------------------------------
     PROJECT_NAME: str = "FieldOps AI"
+    APP_VERSION: str = "0.1.0"
     API_V1_PREFIX: str = "/api/v1"
 
     # --- Runtime behaviour --------------------------------------------------
@@ -61,6 +64,31 @@ class Settings(BaseSettings):
         public internet.
         """
         return None if self.is_production else "/docs"
+
+    # --- Cross-field validation ---------------------------------------------
+    @model_validator(mode="after")
+    def _forbid_debug_in_production(self) -> "Settings":
+        """Refuse to start a production process with DEBUG enabled.
+
+        mode="after" means this runs once every individual field has already
+        been parsed and type-coerced, so `self.DEBUG` is a real bool and
+        `self.ENVIRONMENT` is a validated literal. mode="before" would hand
+        us the raw, unparsed input dict — where DEBUG is still the string
+        "true" and ENVIRONMENT could be anything.
+
+        Why here and not with an `if` inside create_app()?
+          * Config invariants belong with the config, not with the caller.
+          * Every entrypoint gets the check for free: the API, the Alembic
+            migration runner, the CLI, the Celery worker. An `if` in
+            create_app() only protects create_app().
+          * It is trivially unit-testable without booting an app.
+        """
+        if self.is_production and self.DEBUG:
+            raise ValueError(
+                "DEBUG must be false when ENVIRONMENT=production. "
+                "Debug mode leaks stack traces containing credentials."
+            )
+        return self
 
 
 @lru_cache
