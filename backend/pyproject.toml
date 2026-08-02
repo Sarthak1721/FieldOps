@@ -16,7 +16,11 @@ addopts = "-q --strict-markers"
 
 [tool.ruff]
 line-length = 88          # Black's default; long enough to read, short enough to diff
-target-version = "py311"
+# MUST match the Python version we actually run — locally and in production.
+# Ruff uses this to decide which modernisations are safe to suggest; claiming
+# py311 while running 3.10 means it can propose syntax that crashes at runtime.
+# In Phase 8 the Docker base image gets pinned to this same version.
+target-version = "py310"
 
 [tool.ruff.lint]
 # E/W pycodestyle, F pyflakes, I import sorting, B bugbear (real bug patterns),

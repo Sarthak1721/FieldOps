@@ -1,0 +1,39 @@
+# ---------------------------------------------------------------------------
+# Line-ending policy.
+#
+# Windows uses CRLF (\r\n), Linux/macOS use LF (\n). This project is developed
+# on Windows but RUNS on Linux (Docker, CI, the production server), so LF is
+# the canonical form everywhere. Without this file, Git's per-developer
+# `core.autocrlf` setting decides — which means the answer differs per machine
+# and line endings start leaking into diffs.
+#
+# `.gitattributes` is committed, so it applies to every clone automatically.
+# Configuration that must be identical for everyone belongs in the repo,
+# not in each developer's local git config.
+# ---------------------------------------------------------------------------
+
+# Default: treat everything as text, normalise to LF in the repo AND in the
+# working copy. Modern editors (VS Code, PyCharm, Notepad++) handle LF on
+# Windows without complaint.
+* text=auto eol=lf
+
+# Files that MUST keep CRLF: Windows shells refuse to parse LF-only scripts.
+*.ps1  text eol=crlf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+
+# Files that MUST keep LF: run inside Linux containers.
+*.sh          text eol=lf
+Dockerfile    text eol=lf
+*.dockerfile  text eol=lf
+
+# Binary files: never touch, never diff as text.
+*.png   binary
+*.jpg   binary
+*.jpeg  binary
+*.gif   binary
+*.ico   binary
+*.pdf   binary
+*.woff  binary
+*.woff2 binary
+*.zip   binary
