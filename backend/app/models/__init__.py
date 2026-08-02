@@ -18,6 +18,7 @@ from app.models.asset import (
     AssetStatus,
     AssetType,
 )
+from app.models.user import User, UserRole
 
 # __all__ documents the public surface of the package and stops linters
 # flagging these imports as unused — they exist for their side effect
@@ -27,4 +28,6 @@ __all__ = [
     "AssetCriticality",
     "AssetStatus",
     "AssetType",
+    "User",
+    "UserRole",
 ]
