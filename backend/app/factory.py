@@ -30,9 +30,9 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from app.api.errors import register_exception_handlers
 from app.api.v1.router import api_router
 from app.core.config import get_settings
-from app.core.logging import configure_logging
 from app.db.session import dispose_engine
 
 logger = logging.getLogger(__name__)
@@ -75,7 +75,15 @@ def create_app() -> FastAPI:
       * The same function can build an app with test settings.
     Flask and Django use the identical pattern. Learn it once.
     """
-    configure_logging()          # do this FIRST so later steps can log
+    # NOTE: configure_logging() is deliberately NOT called here.
+    #
+    # It reconfigures the process-wide root logger, and `force=True` inside it
+    # closes any handler already attached. Building an application object must
+    # not have process-wide side effects — a test that constructs an app would
+    # otherwise destroy pytest's caplog handler for the whole session, and
+    # unrelated tests would fail depending on filename ordering. That happened.
+    #
+    # Entrypoints configure logging. app/main.py does it before calling us.
     settings = get_settings()
 
     app = FastAPI(
@@ -86,6 +94,11 @@ def create_app() -> FastAPI:
         redoc_url=None,                   # one docs UI is enough
         lifespan=lifespan,
     )
+
+    # Translate domain exceptions into HTTP responses. Registered BEFORE the
+    # routers purely for readability — Starlette resolves handlers at request
+    # time, so the order relative to routes does not actually matter.
+    register_exception_handlers(app)
 
     # Every v1 endpoint lives under /api/v1. Versioning the URL means we can
     # ship a breaking /api/v2 later without stranding existing clients.

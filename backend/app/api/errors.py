@@ -1,0 +1,155 @@
+"""Translation layer: domain exceptions -> HTTP responses.
+
+This is the ONLY module that knows both vocabularies. Services speak in
+domain terms ("that asset does not exist"); this file decides that means 404.
+
+Registering handlers centrally also guarantees a CONSISTENT error body across
+every endpoint. Nothing annoys an API consumer more than {"detail": ...} on
+one route and {"error": {...}} on another.
+"""
+
+import logging
+from typing import Any
+
+from fastapi import FastAPI, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+
+from app.core.config import get_settings
+from app.core.exceptions import (
+    BusinessRuleError,
+    ConflictError,
+    FieldOpsError,
+    NotFoundError,
+)
+
+logger = logging.getLogger(__name__)
+
+
+def _error_body(
+    code: str, message: str, details: Any | None = None
+) -> dict[str, Any]:
+    """One error shape for the entire API.
+
+    `code` is a stable, machine-readable string. Clients should branch on it,
+    never on `message` — messages get reworded, translated, and improved, and
+    any client parsing them breaks when you do.
+    """
+    body: dict[str, Any] = {"error": {"code": code, "message": message}}
+    if details is not None:
+        body["error"]["details"] = details
+    return body
+
+
+async def not_found_handler(request: Request, exc: NotFoundError) -> JSONResponse:
+    """404 NOT FOUND."""
+    return JSONResponse(
+        status_code=status.HTTP_404_NOT_FOUND,
+        content=_error_body(
+            "not_found",
+            exc.message,
+            {"resource": exc.resource, "identifier": str(exc.identifier)},
+        ),
+    )
+
+
+async def conflict_handler(request: Request, exc: ConflictError) -> JSONResponse:
+    """409 CONFLICT.
+
+    Not 400. The payload is well-formed and every field is individually
+    valid — it is the current state of the database that makes it
+    impossible. 409 tells the client "retrying identically will not help,
+    but changing this one field will", which 400 does not.
+    """
+    details = {"field": exc.field} if exc.field else None
+    return JSONResponse(
+        status_code=status.HTTP_409_CONFLICT,
+        content=_error_body("conflict", exc.message, details),
+    )
+
+
+async def business_rule_handler(
+    request: Request, exc: BusinessRuleError
+) -> JSONResponse:
+    """422 UNPROCESSABLE ENTITY."""
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content=_error_body("business_rule_violation", exc.message),
+    )
+
+
+async def validation_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """422 for schema validation failures, reshaped into OUR error format.
+
+    FastAPI's default body is {"detail": [...]}, which is different from
+    every other error this API returns. Overriding it costs ten lines and
+    means a client writes ONE error parser instead of two.
+    """
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content=_error_body(
+            "validation_error",
+            "Request payload failed validation.",
+            # jsonable_encoder-safe: errors() can contain non-serialisable
+            # objects in the `ctx` key, so we project only what we need.
+            [
+                {
+                    "field": ".".join(str(p) for p in err["loc"][1:]),
+                    "message": err["msg"],
+                    "type": err["type"],
+                }
+                for err in exc.errors()
+            ],
+        ),
+    )
+
+
+async def unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
+    """500 for anything we did not anticipate.
+
+    THE SECURITY-CRITICAL ONE. An unhandled exception's message routinely
+    contains connection strings, SQL fragments, file paths and internal
+    hostnames. Returning that to a client hands an attacker a map of your
+    infrastructure.
+
+    So: full traceback to OUR logs, a deliberately useless message to them.
+    In non-production we include the exception type, because a developer
+    staring at a 500 needs a thread to pull.
+    """
+    logger.exception(
+        "Unhandled exception on %s %s", request.method, request.url.path
+    )
+
+    settings = get_settings()
+    details = None if settings.is_production else {"exception": type(exc).__name__}
+
+    return JSONResponse(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+        content=_error_body(
+            "internal_error",
+            "An unexpected error occurred.",
+            details,
+        ),
+    )
+
+
+def register_exception_handlers(app: FastAPI) -> None:
+    """Wire every handler onto the application.
+
+    ORDER MATTERS. Starlette matches handlers by exact class first, then
+    walks the MRO. Registering the FieldOpsError base LAST means a
+    NotFoundError still reaches its specific handler; the base acts as a
+    safety net for any future subclass someone forgets to register.
+    """
+    app.add_exception_handler(NotFoundError, not_found_handler)
+    app.add_exception_handler(ConflictError, conflict_handler)
+    app.add_exception_handler(BusinessRuleError, business_rule_handler)
+    app.add_exception_handler(RequestValidationError, validation_handler)
+
+    # Safety net for unregistered FieldOpsError subclasses -> 422.
+    app.add_exception_handler(FieldOpsError, business_rule_handler)
+
+    # Catch-all. Must be registered for `Exception` specifically.
+    app.add_exception_handler(Exception, unhandled_handler)

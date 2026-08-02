@@ -19,7 +19,21 @@ addopts = "-q --strict-markers"
 #   pytest                 everything, as CI runs it
 markers = [
     "slow: opens a real socket; takes seconds rather than milliseconds",
+    "integration: needs a running PostgreSQL (docker compose up -d)",
 ]
+# pytest-asyncio in "auto" mode treats every `async def test_` as an async test
+# without needing @pytest.mark.asyncio on each one.
+#
+# The alternative, "strict" mode, SILENTLY SKIPS async tests that lack the
+# marker — and a skipped test reports as passing. A whole file of tests that
+# never ran, showing green, is worse than no tests at all.
+asyncio_mode = "auto"
+# Pin the event-loop scope for async FIXTURES explicitly. Leaving it unset
+# emits a deprecation warning today and will silently change behaviour in a
+# future pytest-asyncio. "function" means every test gets a fresh loop, which
+# is what our db_session fixture assumes: an engine created in one loop cannot
+# be used from another.
+asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 line-length = 88          # Black's default; long enough to read, short enough to diff

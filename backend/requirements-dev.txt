@@ -8,9 +8,12 @@
 
 -r requirements.txt
 
-pytest==8.3.4     # test runner
-httpx==0.28.1     # HTTP client; FastAPI's TestClient is built on it
-ruff==0.8.6       # linter + formatter (replaces flake8 + isort + black)
+pytest==8.3.4          # test runner
+pytest-asyncio==0.25.0 # lets pytest run `async def` tests. Without it they
+                       # are collected, skipped with a warning, and reported
+                       # as PASSED — tests that never ran, showing green.
+httpx==0.28.1          # HTTP client; FastAPI's TestClient is built on it
+ruff==0.8.6            # linter + formatter (replaces flake8 + isort + black)
 
 # ---------------------------------------------------------------------------
 # tzdata — the IANA timezone database, as a Python package.

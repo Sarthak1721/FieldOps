@@ -7,10 +7,13 @@ application entrypoint — that keeps main.py stable and merge-conflict free.
 
 from fastapi import APIRouter
 
-from app.api.v1.routes import health, info
+from app.api.v1.routes import assets, health, info
 
 api_router = APIRouter()
 
-# Order matters only when paths could overlap; here they do not.
+# Order matters only when paths could overlap. Static paths like /health are
+# listed before resource routers so a future /assets/{id} catch-all can never
+# shadow them.
 api_router.include_router(health.router)
 api_router.include_router(info.router)
+api_router.include_router(assets.router)
