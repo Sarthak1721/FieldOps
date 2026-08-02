@@ -6,9 +6,9 @@ inspections hang off it, and in Phase 6 equipment manuals are indexed against it
 """
 
 import enum
-from datetime import date
+from datetime import date, datetime
 
-from sqlalchemy import BigInteger, Date, Enum, Index, String, Text
+from sqlalchemy import BigInteger, Date, DateTime, Enum, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
@@ -36,6 +36,34 @@ class AssetStatus(str, enum.Enum):
     OPERATIONAL = "operational"
     UNDER_MAINTENANCE = "under_maintenance"
     DECOMMISSIONED = "decommissioned"
+
+
+#: Which status changes the domain permits.
+#:
+#: A STATE MACHINE expressed as data rather than as a pile of if-statements.
+#: Written this way it is readable at a glance, testable without running the
+#: service, and a new state is one dictionary entry instead of an audit of
+#: every branch in the codebase.
+#:
+#: DECOMMISSIONED is TERMINAL — its entry is deliberately empty. Equipment
+#: that has been removed from service does not come back; a replacement is a
+#: new asset with its own history. Encoding that here means the rule cannot be
+#: bypassed by a future endpoint that forgets about it.
+#:
+#:     OPERATIONAL  ⇄  UNDER_MAINTENANCE
+#:          │                │
+#:          └──────┬─────────┘
+#:                 ▼
+#:          DECOMMISSIONED   (terminal)
+ALLOWED_STATUS_TRANSITIONS: dict[AssetStatus, frozenset[AssetStatus]] = {
+    AssetStatus.OPERATIONAL: frozenset(
+        {AssetStatus.UNDER_MAINTENANCE, AssetStatus.DECOMMISSIONED}
+    ),
+    AssetStatus.UNDER_MAINTENANCE: frozenset(
+        {AssetStatus.OPERATIONAL, AssetStatus.DECOMMISSIONED}
+    ),
+    AssetStatus.DECOMMISSIONED: frozenset(),
+}
 
 
 class AssetCriticality(str, enum.Enum):
@@ -130,9 +158,12 @@ class Asset(Base, TimestampMixin):
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
     # The human-facing identifier stencilled on the equipment itself.
-    # UNIQUE because two assets cannot share a tag, and INDEXED because
-    # technicians look assets up by tag constantly.
-    tag: Mapped[str] = mapped_column(String(50), unique=True, nullable=False)
+    #
+    # NOTE there is no `unique=True` here any more. Uniqueness is enforced by
+    # a PARTIAL unique index declared in __table_args__ below, scoped to rows
+    # that are not soft-deleted. See the comment there — this is the single
+    # most-missed consequence of adopting soft deletes.
+    tag: Mapped[str] = mapped_column(String(50), nullable=False)
 
     name: Mapped[str] = mapped_column(String(200), nullable=False)
 
@@ -180,6 +211,35 @@ class Asset(Base, TimestampMixin):
     # business rule, Text when it is not.
     notes: Mapped[str | None] = mapped_column(Text)
 
+    # --- Soft delete --------------------------------------------------------
+    # NULL means "alive". A timestamp means "deleted at that moment".
+    #
+    # WHY A TIMESTAMP AND NOT A BOOLEAN `is_deleted`:
+    # a boolean answers "is it gone?"; a timestamp also answers "since when?",
+    # which is the question every audit and every incident actually asks. It
+    # costs the same 8 bytes and you can always derive the boolean.
+    #
+    # WHY SOFT DELETE AT ALL:
+    #   * users delete things by accident, and "restore it" is a five-minute
+    #     job instead of a backup restore,
+    #   * in Phase 5 inspections will reference assets. Hard-deleting an asset
+    #     would either orphan or cascade-destroy its entire history,
+    #   * regulated industries frequently require records to be retained.
+    #
+    # WHAT IT COSTS — and this is the part people underestimate: EVERY query
+    # must now remember `WHERE deleted_at IS NULL`. Forget it once and deleted
+    # rows reappear in a report. That is why the filter lives in the
+    # repository and nowhere else.
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), default=None
+    )
+
+    @property
+    def is_deleted(self) -> bool:
+        """Convenience read. Never use this INSTEAD of filtering in SQL —
+        loading a million rows to filter them in Python is not filtering."""
+        return self.deleted_at is not None
+
     # --- Indexes ------------------------------------------------------------
     # Declared together so the access patterns they serve are visible in one
     # place, rather than scattered across column definitions.
@@ -193,10 +253,42 @@ class Asset(Base, TimestampMixin):
     # today and drifts tomorrow — the convention cannot drift, because it is
     # applied mechanically to every constraint in the project.
     #
-    # There is no index on `tag` here: it is unique=True, and Postgres
-    # implements UNIQUE with an index. Adding one would create a second,
-    # redundant index — a common and purely wasteful mistake.
     __table_args__ = (
+        # ---- Tag uniqueness, scoped to LIVE rows only ----------------------
+        #
+        # THE SOFT-DELETE TRAP, and almost everyone hits it:
+        #
+        # With a plain UNIQUE(tag), soft-deleting PUMP-014 leaves the row in
+        # the table. Creating a NEW PUMP-014 then fails with a duplicate-key
+        # error pointing at a row the user cannot see and believes they
+        # deleted. It looks like a database bug and is impossible to explain.
+        #
+        # A PARTIAL unique index — one with a WHERE clause — fixes it. The
+        # index only contains rows where deleted_at IS NULL, so deleted rows
+        # simply are not in it and cannot collide.
+        #
+        #   CREATE UNIQUE INDEX uq_assets_tag_active ON assets (tag)
+        #   WHERE deleted_at IS NULL;
+        #
+        # Partial indexes are a Postgres feature (MySQL has no equivalent),
+        # which is why `postgresql_where` is dialect-prefixed. They are also
+        # smaller and faster than a full index, because they index fewer rows.
+        #
+        # Named explicitly rather than via the convention: the convention's
+        # `uq` template applies to UniqueConstraint objects, not to Index
+        # objects, so an unnamed one here would get an `ix_` prefix and
+        # misrepresent what it does.
+        Index(
+            "uq_assets_tag_active",
+            "tag",
+            unique=True,
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
+        # ---- Access-pattern indexes ----------------------------------------
+        # Note the `None` first argument: that hands naming to the convention
+        # in db/base.py rather than hardcoding a string. A hand-written name
+        # works today and drifts tomorrow.
+        #
         # Composite index for the main list view, which filters by status and
         # orders by criticality. Column ORDER matters: Postgres can use a
         # composite index for a query filtering on status alone (a leading
@@ -206,6 +298,14 @@ class Asset(Base, TimestampMixin):
         # Technicians browse by location constantly.
         # Resolves to: ix_assets_location
         Index(None, "location"),
+        # EVERY list query now filters on deleted_at. Indexing it partially —
+        # only the live rows — keeps the index tiny, because in a healthy
+        # system the overwhelming majority of rows are alive.
+        Index(
+            "ix_assets_alive",
+            "id",
+            postgresql_where=text("deleted_at IS NULL"),
+        ),
     )
 
     def __repr__(self) -> str:
