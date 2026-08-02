@@ -67,18 +67,35 @@ uvicorn app.main:app --reload
 * API:  http://127.0.0.1:8000/api/v1/health
 * Docs: http://127.0.0.1:8000/docs
 
+Start the database and apply migrations:
+
+```powershell
+cd D:\Projects\fieldops-ai
+docker compose up -d          # Postgres 16 + pgvector on host port 5433
+
+cd backend
+alembic upgrade head          # bring the schema to the latest revision
+alembic current               # which revision the database is on
+alembic check                 # does the schema match the models?
+```
+
+The schema changes **only** via a migration. Never call
+`Base.metadata.create_all()` — it creates missing tables but never alters
+existing ones, so it silently does nothing the moment a table already exists.
+
 Run the checks:
 
 ```powershell
-pytest          # tests
-ruff check .    # lint
-ruff format .   # format
+pytest              # everything (the slow tests open real sockets)
+pytest -m "not slow"  # sub-second feedback loop
+ruff check .        # lint
+ruff format .       # format
 ```
 
 ## Project status
 
 - [x] Phase 1 — scaffolding, config, logging, health endpoint, first tests
-- [ ] Phase 2 — PostgreSQL, SQLAlchemy, Alembic migrations
+- [x] Phase 2 — PostgreSQL, SQLAlchemy, Alembic migrations, Asset model
 - [ ] Phase 3 — assets CRUD through the full layer stack
 - [ ] Phase 4 — auth: JWT, bcrypt, roles
 - [ ] Phase 5 — inspections, relationships, pagination, filtering
