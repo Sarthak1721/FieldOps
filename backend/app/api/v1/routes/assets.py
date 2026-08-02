@@ -15,9 +15,15 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Response, status
 
-from app.api.deps import AssetServiceDep, PaginationDep
+from app.api.deps import AssetServiceDep, PaginationDep, SortDep
 from app.models.asset import AssetStatus, AssetType
-from app.schemas.asset import AssetCreate, AssetPage, AssetRead, AssetUpdate
+from app.schemas.asset import (
+    AssetCreate,
+    AssetPage,
+    AssetRead,
+    AssetStatusUpdate,
+    AssetUpdate,
+)
 
 router = APIRouter(prefix="/assets", tags=["assets"])
 
@@ -59,6 +65,7 @@ async def create_asset(
 async def list_assets(
     service: AssetServiceDep,
     pagination: PaginationDep,
+    sort: SortDep,
     status_filter: Annotated[
         AssetStatus | None,
         Query(alias="status", description="Filter by lifecycle status."),
@@ -84,6 +91,8 @@ async def list_assets(
         status=status_filter,
         asset_type=asset_type,
         search=search,
+        sort_by=sort.sort_by,
+        sort_order=sort.sort_order,
     )
     return AssetPage(
         items=[AssetRead.model_validate(a) for a in items],
@@ -129,6 +138,63 @@ async def update_asset(
     return AssetRead.model_validate(asset)
 
 
+@router.patch(
+    "/{asset_id}/status",
+    response_model=AssetRead,
+    status_code=status.HTTP_200_OK,
+    summary="Change an asset's lifecycle status",
+    responses={
+        404: {"description": "No asset with that id."},
+        422: {"description": "That status transition is not permitted."},
+    },
+)
+async def change_asset_status(
+    asset_id: AssetIdPath,
+    payload: AssetStatusUpdate,
+    service: AssetServiceDep,
+) -> AssetRead:
+    """Move an asset between lifecycle states.
+
+    A SUB-RESOURCE endpoint rather than a field in the generic PATCH, because
+    changing status is a state TRANSITION with rules — and later with side
+    effects like notifying a supervisor or closing open work orders. Folding
+    it into the generic update would force every one of those to be
+    re-evaluated on a request that might only be fixing a typo in `notes`.
+
+    Separate endpoints also make permissions expressible: "who may
+    decommission an asset?" is a different question from "who may correct its
+    location?"
+    """
+    asset = await service.change_status(asset_id, payload.status, payload.reason)
+    return AssetRead.model_validate(asset)
+
+
+@router.post(
+    "/{asset_id}/restore",
+    response_model=AssetRead,
+    status_code=status.HTTP_200_OK,
+    summary="Restore a soft-deleted asset",
+    responses={
+        404: {"description": "No asset with that id."},
+        409: {"description": "The tag has been reused by another asset."},
+    },
+)
+async def restore_asset(
+    asset_id: AssetIdPath, service: AssetServiceDep
+) -> AssetRead:
+    """Undo a soft delete.
+
+    POST, not PUT: this is an ACTION on a resource, not the replacement of a
+    representation. The `/restore` sub-path names the verb explicitly, which
+    is the accepted REST convention for operations that are not plain CRUD.
+
+    Idempotent in effect — restoring an already-live asset returns it
+    unchanged rather than erroring, so a client can safely retry.
+    """
+    asset = await service.restore(asset_id)
+    return AssetRead.model_validate(asset)
+
+
 @router.delete(
     "/{asset_id}",
     # 204 NO CONTENT: succeeded, and there is deliberately no body. Returning
@@ -141,13 +207,15 @@ async def update_asset(
     responses={404: {"description": "No asset with that id."}},
 )
 async def delete_asset(asset_id: AssetIdPath, service: AssetServiceDep) -> Response:
-    """Delete an asset permanently.
+    """SOFT delete: the asset disappears from the API but the row survives.
+
+    Recoverable via POST /assets/{id}/restore.
 
     DELETE is idempotent in the sense that the END STATE is the same however
     many times you call it. We still return 404 on the second call, because
-    the client asked us to delete something that does not exist and deserves
-    to know. Both behaviours are defensible; be consistent about which you
-    chose.
+    the asset is no longer visible and the client asked us to delete
+    something that (as far as the API is concerned) does not exist. Both
+    behaviours are defensible; be consistent about which you chose.
     """
     await service.delete(asset_id)
     return Response(status_code=status.HTTP_204_NO_CONTENT)

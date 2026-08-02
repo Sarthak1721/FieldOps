@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db
 from app.repositories.asset import AssetRepository
+from app.schemas.sorting import AssetSortField, SortOrder
 from app.services.asset import AssetService
 
 # Named alias so routes read `db: DbSession` instead of repeating the full
@@ -74,3 +75,28 @@ class PaginationParams:
 
 
 PaginationDep = Annotated[PaginationParams, Depends()]
+
+
+class SortParams:
+    """Validated `sort_by` and `sort_order` query parameters.
+
+    Both are Enums, so FastAPI rejects anything outside the allowlist with a
+    422 before our code runs. That is what makes ORDER BY injection
+    unexpressible — see app/schemas/sorting.py for why an allowlist is the
+    only defence available in an ORDER BY position.
+    """
+
+    def __init__(
+        self,
+        sort_by: Annotated[
+            AssetSortField, Query(description="Column to sort by.")
+        ] = AssetSortField.CREATED_AT,
+        sort_order: Annotated[
+            SortOrder, Query(description="Sort direction.")
+        ] = SortOrder.DESC,
+    ) -> None:
+        self.sort_by = sort_by
+        self.sort_order = sort_order
+
+
+SortDep = Annotated[SortParams, Depends()]

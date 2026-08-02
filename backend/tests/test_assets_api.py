@@ -314,6 +314,224 @@ async def test_delete_returns_404_for_a_missing_asset(
     assert (await api_client.delete(f"{ASSETS}/999999")).status_code == 404
 
 
+# --- Soft delete ------------------------------------------------------------
+
+
+async def test_deleted_asset_disappears_from_the_list(
+    api_client: AsyncClient,
+) -> None:
+    created = (await api_client.post(ASSETS, json=payload())).json()
+    await api_client.delete(f"{ASSETS}/{created['id']}")
+
+    assert (await api_client.get(ASSETS)).json()["total"] == 0
+
+
+async def test_tag_can_be_reused_after_deletion(api_client: AsyncClient) -> None:
+    """THE TEST THAT JUSTIFIES THE PARTIAL UNIQUE INDEX.
+
+    With a plain UNIQUE(tag), the soft-deleted row would still occupy the tag
+    and this second POST would 409 against a row the user cannot see and
+    believes they deleted. It looks like a database bug and is impossible to
+    explain to anyone.
+
+    The partial index — UNIQUE (tag) WHERE deleted_at IS NULL — excludes dead
+    rows, so the tag is genuinely free again.
+    """
+    first = (await api_client.post(ASSETS, json=payload(tag="PUMP-014"))).json()
+    await api_client.delete(f"{ASSETS}/{first['id']}")
+
+    response = await api_client.post(ASSETS, json=payload(tag="PUMP-014"))
+
+    assert response.status_code == 201
+    assert response.json()["id"] != first["id"]
+
+
+async def test_restore_brings_the_asset_back(api_client: AsyncClient) -> None:
+    created = (await api_client.post(ASSETS, json=payload())).json()
+    await api_client.delete(f"{ASSETS}/{created['id']}")
+
+    response = await api_client.post(f"{ASSETS}/{created['id']}/restore")
+
+    assert response.status_code == 200
+    assert (await api_client.get(f"{ASSETS}/{created['id']}")).status_code == 200
+
+
+async def test_restore_conflicts_when_the_tag_was_reused(
+    api_client: AsyncClient,
+) -> None:
+    """Deleting frees the tag; someone takes it; restoring must now 409.
+
+    Without this check the database would raise a duplicate-key error the
+    client cannot interpret.
+    """
+    first = (await api_client.post(ASSETS, json=payload(tag="PUMP-014"))).json()
+    await api_client.delete(f"{ASSETS}/{first['id']}")
+    await api_client.post(ASSETS, json=payload(tag="PUMP-014"))
+
+    response = await api_client.post(f"{ASSETS}/{first['id']}/restore")
+
+    assert response.status_code == 409
+    assert response.json()["error"]["details"]["field"] == "tag"
+
+
+async def test_restoring_a_live_asset_is_a_no_op(api_client: AsyncClient) -> None:
+    """Idempotent, so a client can retry a request that timed out."""
+    created = (await api_client.post(ASSETS, json=payload())).json()
+
+    response = await api_client.post(f"{ASSETS}/{created['id']}/restore")
+
+    assert response.status_code == 200
+    assert response.json()["id"] == created["id"]
+
+
+async def test_deleted_at_is_never_exposed(api_client: AsyncClient) -> None:
+    """AssetRead does not declare deleted_at, so it cannot leak.
+
+    Soft-delete bookkeeping is an implementation detail. Exposing it would
+    tell clients about rows they are not entitled to know exist.
+    """
+    body = (await api_client.post(ASSETS, json=payload())).json()
+
+    assert "deleted_at" not in body
+
+
+# --- Status transitions -----------------------------------------------------
+
+
+async def test_status_can_move_to_under_maintenance(
+    api_client: AsyncClient,
+) -> None:
+    created = (await api_client.post(ASSETS, json=payload())).json()
+
+    response = await api_client.patch(
+        f"{ASSETS}/{created['id']}/status",
+        json={"status": "under_maintenance", "reason": "bearing noise"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "under_maintenance"
+
+
+async def test_decommissioned_is_terminal(api_client: AsyncClient) -> None:
+    """422, not 400 and not 409.
+
+    The payload is syntactically perfect and every field is individually
+    valid. The operation is forbidden by a DOMAIN RULE that no database
+    constraint could express — which is exactly what BusinessRuleError and
+    422 are for.
+    """
+    created = (await api_client.post(ASSETS, json=payload())).json()
+    await api_client.patch(
+        f"{ASSETS}/{created['id']}/status", json={"status": "decommissioned"}
+    )
+
+    response = await api_client.patch(
+        f"{ASSETS}/{created['id']}/status", json={"status": "operational"}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "business_rule_violation"
+
+
+async def test_generic_patch_still_cannot_change_status(
+    api_client: AsyncClient,
+) -> None:
+    """The state machine must not be bypassable through the generic update.
+
+    `status` is absent from AssetUpdate, and extra="forbid" rejects it. If
+    someone ever adds it back, this test fails — which is the point.
+    """
+    created = (await api_client.post(ASSETS, json=payload())).json()
+
+    response = await api_client.patch(
+        f"{ASSETS}/{created['id']}", json={"status": "decommissioned"}
+    )
+
+    assert response.status_code == 422
+
+
+# --- Sorting ----------------------------------------------------------------
+
+
+async def test_sort_by_tag_ascending(api_client: AsyncClient) -> None:
+    for tag in ("PUMP-003", "PUMP-001", "PUMP-002"):
+        await api_client.post(ASSETS, json=payload(tag=tag))
+
+    body = (await api_client.get(f"{ASSETS}?sort_by=tag&sort_order=asc")).json()
+
+    assert [a["tag"] for a in body["items"]] == [
+        "PUMP-001",
+        "PUMP-002",
+        "PUMP-003",
+    ]
+
+
+async def test_sort_by_tag_descending(api_client: AsyncClient) -> None:
+    for tag in ("PUMP-001", "PUMP-003", "PUMP-002"):
+        await api_client.post(ASSETS, json=payload(tag=tag))
+
+    body = (await api_client.get(f"{ASSETS}?sort_by=tag&sort_order=desc")).json()
+
+    assert [a["tag"] for a in body["items"]] == [
+        "PUMP-003",
+        "PUMP-002",
+        "PUMP-001",
+    ]
+
+
+async def test_unknown_sort_field_is_rejected(api_client: AsyncClient) -> None:
+    """Allowlist enforcement, before any query is built."""
+    response = await api_client.get(f"{ASSETS}?sort_by=notes")
+
+    assert response.status_code == 422
+
+
+async def test_sort_field_cannot_be_used_for_injection(
+    api_client: AsyncClient,
+) -> None:
+    """THE SECURITY TEST.
+
+    ORDER BY takes an IDENTIFIER, and no database accepts a bound parameter
+    in that position — so there is no "just parameterise it" defence. An
+    allowlist is the only correct answer, and an Enum is an allowlist that
+    FastAPI enforces before our code runs.
+
+    Each of these would be catastrophic under string interpolation. All of
+    them must be a boring 422.
+    """
+    for attack in (
+        "tag; DROP TABLE assets --",
+        "tag UNION SELECT 1",
+        "(SELECT 1)",
+        "tag--",
+    ):
+        response = await api_client.get(f"{ASSETS}?sort_by={attack}")
+        assert response.status_code == 422, f"not rejected: {attack!r}"
+
+    # And the table is still there.
+    assert (await api_client.get(ASSETS)).status_code == 200
+
+
+async def test_sorting_by_a_non_unique_column_still_paginates_stably(
+    api_client: AsyncClient,
+) -> None:
+    """Guards the id tiebreaker in _apply_sort.
+
+    Every asset here has the same status, so sorting by status leaves them
+    all tied. SQL promises nothing about the order of tied rows, and Postgres
+    genuinely returns them differently between calls — so without the
+    tiebreaker, page 2 could repeat rows from page 1.
+    """
+    for i in range(6):
+        await api_client.post(ASSETS, json=payload(tag=f"PUMP-{i:03d}"))
+
+    query = f"{ASSETS}?sort_by=status&sort_order=asc"
+    first = (await api_client.get(f"{query}&limit=3&offset=0")).json()["items"]
+    second = (await api_client.get(f"{query}&limit=3&offset=3")).json()["items"]
+
+    assert {a["id"] for a in first}.isdisjoint({a["id"] for a in second})
+
+
 # --- Isolation --------------------------------------------------------------
 
 

@@ -151,6 +151,34 @@ class AssetRead(BaseModel):
     updated_at: datetime
 
 
+class AssetStatusUpdate(BaseModel):
+    """Body of PATCH /assets/{id}/status.
+
+    Status lives on its OWN endpoint rather than in AssetUpdate, and that is a
+    deliberate API-design choice worth understanding.
+
+    Changing status is not editing a field — it is a STATE TRANSITION with
+    rules attached, and later with side effects (notifying a supervisor,
+    closing open work orders, stopping the maintenance clock). Folding it into
+    a generic PATCH would mean every one of those side effects has to be
+    re-checked on a request that might only be fixing a typo in `notes`.
+
+    Separate endpoints for transitions also make audit logs, permissions and
+    rate limits expressible: "who may decommission an asset?" is a different
+    question from "who may correct its location?"
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: AssetStatus = Field(description="The status to move to.")
+    reason: str | None = Field(
+        default=None,
+        max_length=500,
+        description="Why. Recorded in the log; required by policy for "
+        "decommissioning in a real deployment.",
+    )
+
+
 class AssetPage(BaseModel):
     """A page of assets plus the metadata needed to fetch the next one.
 
