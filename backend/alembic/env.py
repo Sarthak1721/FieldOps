@@ -11,7 +11,6 @@ Alembic ships a template for this file. Ours differs in four deliberate ways:
 """
 
 import asyncio
-from logging.config import fileConfig
 
 from sqlalchemy import pool
 from sqlalchemy.engine import Connection
@@ -26,14 +25,20 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 import app.models  # noqa: F401
 from alembic import context
 from app.core.config import get_settings
+from app.core.logging import configure_logging_from_file
 from app.db.base import Base
 
 # The Config object gives access to alembic.ini.
 config = context.config
 
 # Configure Python logging from alembic.ini.
+#
+# NOT plain fileConfig(). Its disable_existing_loggers default is True, which
+# would set disabled=True on every logger not named in alembic.ini — including
+# every app.* logger — for the rest of the process. See the docstring on
+# configure_logging_from_file for the bug that caused.
 if config.config_file_name is not None:
-    fileConfig(config.config_file_name)
+    configure_logging_from_file(config.config_file_name)
 
 # What Alembic diffs the live database against.
 target_metadata = Base.metadata
