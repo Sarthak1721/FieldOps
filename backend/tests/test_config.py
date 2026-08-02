@@ -8,7 +8,29 @@ network — just a class and its rules.
 import pytest
 from pydantic import ValidationError
 
-from app.core.config import Settings
+from app.core.config import DEFAULT_JWT_SECRET, Settings
+
+
+@pytest.fixture(autouse=True)
+def isolate_from_os_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Remove every Settings-related OS environment variable for this test.
+
+    `_env_file=None` only blocks the .env FILE. Real environment variables
+    still win over class defaults — and conftest.py deliberately sets a dozen
+    of them for the whole session.
+
+    That gap bit us for real: adding a validator rejecting BCRYPT_ROUNDS < 12
+    in production broke `test_docs_are_hidden_in_production`, a test that says
+    nothing about bcrypt. It was picking up BCRYPT_ROUNDS=4 from conftest,
+    which exists only to keep the suite fast.
+
+    TRUE unit isolation means neutralising BOTH sources. Deriving the list
+    from Settings.model_fields keeps it correct automatically — add a field
+    tomorrow and it is covered without anyone remembering to update this.
+    """
+    for field_name in Settings.model_fields:
+        monkeypatch.delenv(field_name, raising=False)
+        monkeypatch.delenv(field_name.lower(), raising=False)
 
 
 def make_settings(**overrides: object) -> Settings:
@@ -28,8 +50,16 @@ def make_settings(**overrides: object) -> Settings:
 
     conftest.py already pins OS env vars for the session; this belt-and-braces
     approach means these tests hold even if that fixture is ever removed.
+
+    A non-placeholder JWT_SECRET_KEY is supplied by default so that tests
+    about UNRELATED production rules (docs_url, DB_ECHO) are not derailed by
+    the secret validator. Tests that care about the placeholder pass
+    DEFAULT_JWT_SECRET explicitly — which also makes their intent obvious at
+    the call site rather than hidden in a helper.
     """
-    return Settings(_env_file=None, **overrides)
+    return Settings(
+        _env_file=None, **{"JWT_SECRET_KEY": "unit-test-secret", **overrides}
+    )
 
 
 # --- Cross-field invariants -------------------------------------------------
@@ -104,6 +134,50 @@ def test_explicit_database_url_overrides_the_parts() -> None:
     url = "postgresql+asyncpg://u:p@managed-host:5432/prod"
 
     assert make_settings(DATABASE_URL=url).sqlalchemy_database_uri == url
+
+
+def test_default_jwt_secret_is_rejected_in_production() -> None:
+    """A leaked or guessable signing key is total authentication bypass.
+
+    An attacker who knows it mints a token claiming any user id and any role,
+    and every signature check passes — because the signature really is valid.
+    """
+    with pytest.raises(ValidationError, match="development placeholder"):
+        make_settings(
+            ENVIRONMENT="production", JWT_SECRET_KEY=DEFAULT_JWT_SECRET
+        )
+
+
+def test_default_jwt_secret_is_rejected_in_staging() -> None:
+    """Staging too. It usually holds a copy of real data and is usually the
+    softer target of the two."""
+    with pytest.raises(ValidationError, match="development placeholder"):
+        make_settings(ENVIRONMENT="staging", JWT_SECRET_KEY=DEFAULT_JWT_SECRET)
+
+
+def test_weak_bcrypt_cost_is_rejected_in_production() -> None:
+    """Tests run at cost 4 for speed. This validator is the ONLY thing
+    stopping that value reaching production, where it would make every stored
+    password cheap to brute-force offline — silently, with nothing breaking."""
+    with pytest.raises(ValidationError, match="too low for production"):
+        make_settings(
+            ENVIRONMENT="production",
+            JWT_SECRET_KEY="a-real-secret",
+            BCRYPT_ROUNDS=4,
+        )
+
+
+def test_weak_bcrypt_cost_is_allowed_outside_production() -> None:
+    assert make_settings(ENVIRONMENT="test", BCRYPT_ROUNDS=4).BCRYPT_ROUNDS == 4
+
+
+def test_jwt_secret_is_not_exposed_by_repr() -> None:
+    settings = make_settings(JWT_SECRET_KEY="super-secret-signing-key")
+
+    assert "super-secret-signing-key" not in repr(settings)
+    assert (
+        settings.JWT_SECRET_KEY.get_secret_value() == "super-secret-signing-key"
+    )
 
 
 def test_safe_database_uri_masks_the_password() -> None:

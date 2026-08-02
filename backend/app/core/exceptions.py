@@ -62,6 +62,39 @@ class ConflictError(FieldOpsError):
         super().__init__(message)
 
 
+class AuthenticationError(FieldOpsError):
+    """Credentials or token were missing, wrong, expired, or deactivated.
+
+    Maps to 401 UNAUTHORIZED — which, despite the name, means
+    "unauthenticated". 403 FORBIDDEN is the one that means "I know who you
+    are and you may not do this". The HTTP spec picked confusing names and
+    everyone gets them backwards at least once.
+
+    DELIBERATELY CARRIES NO DETAIL ABOUT WHY.
+
+    "No account with that email" and "wrong password" must be
+    indistinguishable to a client. Otherwise the login endpoint becomes a
+    user-enumeration oracle: an attacker submits addresses and learns which
+    ones exist, which is valuable on its own and makes credential stuffing
+    far cheaper. The real reason goes to the logs.
+    """
+
+    def __init__(self, message: str = "Could not validate credentials.") -> None:
+        super().__init__(message)
+
+
+class PermissionDeniedError(FieldOpsError):
+    """The caller is authenticated but not allowed to do this.
+
+    Maps to 403 FORBIDDEN. Distinct from AuthenticationError because the
+    remedy differs: 401 means "log in", 403 means "logging in again will not
+    help — you need a different role".
+    """
+
+    def __init__(self, message: str = "You do not have permission to do this.") -> None:
+        super().__init__(message)
+
+
 class BusinessRuleError(FieldOpsError):
     """An operation is forbidden by a domain rule.
 

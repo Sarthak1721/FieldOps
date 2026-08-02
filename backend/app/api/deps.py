@@ -13,12 +13,18 @@ an abstraction (a Depends marker), not on a constructor call.
 from typing import Annotated
 
 from fastapi import Depends, Query
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import Settings, get_settings
+from app.core.exceptions import AuthenticationError
 from app.db.session import get_db
+from app.models.user import User
 from app.repositories.asset import AssetRepository
+from app.repositories.user import UserRepository
 from app.schemas.sorting import AssetSortField, SortOrder
 from app.services.asset import AssetService
+from app.services.auth import AuthService
 
 # Named alias so routes read `db: DbSession` instead of repeating the full
 # Annotated[...] every time. Purely for readability; identical behaviour.
@@ -100,3 +106,62 @@ class SortParams:
 
 
 SortDep = Annotated[SortParams, Depends()]
+
+
+# ---------------------------------------------------------------------------
+# Authentication
+# ---------------------------------------------------------------------------
+
+def get_user_repository(session: DbSession) -> UserRepository:
+    return UserRepository(session)
+
+
+def get_auth_service(
+    repository: Annotated[UserRepository, Depends(get_user_repository)],
+    session: DbSession,
+    settings: Annotated[Settings, Depends(get_settings)],
+) -> AuthService:
+    return AuthService(repository, session, settings)
+
+
+AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
+
+# HTTPBearer parses `Authorization: Bearer <token>` and nothing else.
+#
+# auto_error=False so a MISSING header reaches our code as None instead of
+# HTTPBearer raising its own 403 with its own body shape. We want every auth
+# failure to produce the same 401 envelope as every other error in this API —
+# and 403 would be the wrong code anyway, since a missing token means
+# unauthenticated, not forbidden.
+_bearer_scheme = HTTPBearer(auto_error=False, description="Access token.")
+
+
+async def get_current_user(
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
+    ],
+    auth_service: AuthServiceDep,
+) -> User:
+    """Resolve the caller from their bearer token, or raise 401.
+
+    THE DEPENDENCY EVERYTHING ELSE COMPOSES WITH.
+
+    A route that declares `user: CurrentUser` is guaranteed an
+    authenticated, ACTIVE user — or it never runs. There is no `if user is
+    None` to forget, because the alternative to having a user is the handler
+    not executing at all. That is the difference between a check and a
+    guarantee.
+
+    This is also the concrete answer to "why does FastAPI cache dependencies
+    per request?". This function performs a database read. Three separate
+    dependencies asking for the current user in one request would otherwise
+    be three round trips; caching makes it one.
+    """
+    if credentials is None:
+        raise AuthenticationError("Not authenticated.")
+
+    return await auth_service.resolve_access_token(credentials.credentials)
+
+
+#: Use this in route signatures: `user: CurrentUser`.
+CurrentUser = Annotated[User, Depends(get_current_user)]

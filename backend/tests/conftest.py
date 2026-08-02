@@ -62,6 +62,19 @@ TEST_ENVIRONMENT = {
     "DB_POOL_TIMEOUT": "30",
     "DB_POOL_RECYCLE": "1800",
     "DB_HEALTHCHECK_TIMEOUT_SECONDS": "5.0",
+    # Auth. A fixed test secret so tokens are reproducible across runs.
+    "JWT_SECRET_KEY": "test-only-secret-not-used-anywhere-real",
+    "ACCESS_TOKEN_EXPIRE_MINUTES": "15",
+    "REFRESH_TOKEN_EXPIRE_DAYS": "7",
+    # 4 rounds, NOT 12. bcrypt at cost 12 takes ~250ms per hash; a suite that
+    # creates users in dozens of fixtures would spend most of its time
+    # hashing. Cost 4 is ~2ms.
+    #
+    # This is safe ONLY because a validator in Settings refuses to start with
+    # BCRYPT_ROUNDS < 12 in production. Weakening a security control for test
+    # speed is fine; weakening it with nothing stopping it reaching production
+    # is how test config becomes a breach.
+    "BCRYPT_ROUNDS": "4",
 }
 
 
@@ -256,3 +269,46 @@ async def api_client(db_session: AsyncSession) -> AsyncIterator[AsyncClient]:
     # A leaked override silently corrupts later tests, and that bug is
     # horrible to find because it surfaces in an unrelated file.
     app.dependency_overrides.clear()
+
+
+# ---------------------------------------------------------------------------
+# Authentication helpers
+# ---------------------------------------------------------------------------
+
+
+async def register_and_login(
+    client: AsyncClient,
+    *,
+    email: str = "tech@example.com",
+    password: str = "correct-horse-battery",
+    role: str = "technician",
+    full_name: str = "Test Technician",
+) -> dict[str, str]:
+    """Create a user and return their token pair.
+
+    A plain async function rather than a fixture, because tests need SEVERAL
+    users with different roles and a fixture would force one per test.
+    """
+    await client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": email,
+            "password": password,
+            "role": role,
+            "full_name": full_name,
+        },
+    )
+    response = await client.post(
+        "/api/v1/auth/login", json={"email": email, "password": password}
+    )
+    return response.json()
+
+
+def auth_header(access_token: str) -> dict[str, str]:
+    """Build the Authorization header.
+
+    The literal string "Bearer " with one trailing space is part of RFC 6750.
+    Getting the case or the spacing wrong produces a 401 that looks like a
+    token problem and is not — a genuinely annoying hour to debug.
+    """
+    return {"Authorization": f"Bearer {access_token}"}

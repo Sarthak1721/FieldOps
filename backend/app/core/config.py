@@ -12,6 +12,12 @@ from urllib.parse import quote_plus
 from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+#: The well-known development placeholder. Deliberately a module constant so
+#: the validator below and the tests can both refer to the same literal —
+#: duplicating it as a string in two places is how such a check quietly stops
+#: matching after someone edits one of them.
+DEFAULT_JWT_SECRET = "dev-only-insecure-change-me"
+
 
 class Settings(BaseSettings):
     """Typed, validated view of our environment variables.
@@ -84,6 +90,45 @@ class Settings(BaseSettings):
     # uses, otherwise a hanging database makes the PROBE hang, and the
     # orchestrator can no longer tell "slow" from "dead".
     DB_HEALTHCHECK_TIMEOUT_SECONDS: float = 5.0
+
+    # === Security ===========================================================
+    # The key that signs every JWT. If this leaks, an attacker can mint a
+    # token for ANY user with ANY role — it is the single most sensitive value
+    # in the application. SecretStr keeps it out of logs and tracebacks.
+    #
+    # The default below is a well-known placeholder, deliberately obvious. A
+    # validator refuses to start in staging or production while it is in use,
+    # because "we forgot to set the secret" is a real and catastrophic
+    # deployment mistake. Generate a real one with:
+    #
+    #     python -c "import secrets; print(secrets.token_urlsafe(64))"
+    JWT_SECRET_KEY: SecretStr = SecretStr(DEFAULT_JWT_SECRET)
+
+    # HS256 = HMAC with SHA-256. SYMMETRIC: the same key signs and verifies,
+    # so every service that validates tokens must hold the signing key. That
+    # is fine for a single application and wrong for a fleet — there you want
+    # RS256, where services get a public key that can verify but not mint.
+    #
+    # Pinned, and never read from the token itself. Trusting the token's own
+    # `alg` header is the classic JWT vulnerability: an attacker sets
+    # alg="none", strips the signature, and a naive library accepts it.
+    JWT_ALGORITHM: Literal["HS256", "HS384", "HS512"] = "HS256"
+
+    # SHORT. An access token cannot be revoked before it expires, so its
+    # lifetime IS your worst-case exposure window after a token is stolen.
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+
+    # Long, because the refresh token is the thing that stops users having to
+    # log in every 15 minutes. It is stored more carefully and used rarely.
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+
+    # bcrypt cost factor. Each +1 DOUBLES the time to hash. 12 is roughly
+    # 250ms on modern hardware — slow enough to make offline brute-forcing
+    # expensive, fast enough that login feels instant.
+    #
+    # This is the rare setting you want to be SLOW. Tests override it to 4,
+    # because 250ms per user fixture makes a test suite unusable.
+    BCRYPT_ROUNDS: int = 12
 
     # === Derived values =====================================================
     @property
@@ -169,6 +214,43 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DEBUG must be false when ENVIRONMENT=production. "
                 "Debug mode leaks stack traces containing credentials."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _forbid_default_secret_outside_local(self) -> "Settings":
+        """Refuse to run anywhere real with the placeholder signing key.
+
+        A leaked or guessable JWT secret is total authentication bypass: an
+        attacker mints a token claiming any user id and any role, and every
+        signature check passes because it really is a valid signature.
+
+        Checking `staging` too, not just production. Staging usually holds a
+        copy of real data and is usually less carefully firewalled, which
+        makes it the softer target of the two.
+        """
+        if self.ENVIRONMENT in ("staging", "production"):
+            if self.JWT_SECRET_KEY.get_secret_value() == DEFAULT_JWT_SECRET:
+                raise ValueError(
+                    "JWT_SECRET_KEY is still the development placeholder. "
+                    "Generate one with: "
+                    'python -c "import secrets; print(secrets.token_urlsafe(64))"'
+                )
+        return self
+
+    @model_validator(mode="after")
+    def _require_strong_bcrypt_cost_in_production(self) -> "Settings":
+        """Stop a test-speed work factor reaching production.
+
+        Tests set BCRYPT_ROUNDS=4 so fixtures are fast. If that value ever
+        escaped into a real environment, every password in the database would
+        be cheap to brute-force offline — and you would not notice, because
+        nothing would break.
+        """
+        if self.is_production and self.BCRYPT_ROUNDS < 12:
+            raise ValueError(
+                f"BCRYPT_ROUNDS={self.BCRYPT_ROUNDS} is too low for "
+                "production. Use 12 or more."
             )
         return self
 

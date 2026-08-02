@@ -17,10 +17,12 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import get_settings
 from app.core.exceptions import (
+    AuthenticationError,
     BusinessRuleError,
     ConflictError,
     FieldOpsError,
     NotFoundError,
+    PermissionDeniedError,
 )
 
 logger = logging.getLogger(__name__)
@@ -65,6 +67,40 @@ async def conflict_handler(request: Request, exc: ConflictError) -> JSONResponse
     return JSONResponse(
         status_code=status.HTTP_409_CONFLICT,
         content=_error_body("conflict", exc.message, details),
+    )
+
+
+async def authentication_handler(
+    request: Request, exc: AuthenticationError
+) -> JSONResponse:
+    """401 UNAUTHORIZED — despite the name, this means UNAUTHENTICATED.
+
+    The WWW-Authenticate header is required by RFC 7235 for a 401 and tells
+    the client which scheme to use. Browsers and HTTP libraries look for it;
+    omitting it is a spec violation almost everyone commits.
+
+    The body says only "could not validate credentials", never which part
+    failed. See AuthenticationError for why.
+    """
+    return JSONResponse(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        content=_error_body("unauthenticated", exc.message),
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+async def permission_denied_handler(
+    request: Request, exc: PermissionDeniedError
+) -> JSONResponse:
+    """403 FORBIDDEN — authenticated, but not allowed.
+
+    401 vs 403 is the pair interviewers ask about: 401 means "who are you?",
+    403 means "I know who you are, and no". Retrying with the same
+    credentials fixes a 401 after logging in; it will never fix a 403.
+    """
+    return JSONResponse(
+        status_code=status.HTTP_403_FORBIDDEN,
+        content=_error_body("permission_denied", exc.message),
     )
 
 
@@ -143,6 +179,8 @@ def register_exception_handlers(app: FastAPI) -> None:
     NotFoundError still reaches its specific handler; the base acts as a
     safety net for any future subclass someone forgets to register.
     """
+    app.add_exception_handler(AuthenticationError, authentication_handler)
+    app.add_exception_handler(PermissionDeniedError, permission_denied_handler)
     app.add_exception_handler(NotFoundError, not_found_handler)
     app.add_exception_handler(ConflictError, conflict_handler)
     app.add_exception_handler(BusinessRuleError, business_rule_handler)

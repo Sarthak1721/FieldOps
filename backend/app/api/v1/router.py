@@ -7,7 +7,7 @@ application entrypoint — that keeps main.py stable and merge-conflict free.
 
 from fastapi import APIRouter
 
-from app.api.v1.routes import assets, health, info
+from app.api.v1.routes import assets, auth, health, info
 
 api_router = APIRouter()
 
@@ -16,4 +16,5 @@ api_router = APIRouter()
 # shadow them.
 api_router.include_router(health.router)
 api_router.include_router(info.router)
+api_router.include_router(auth.router)
 api_router.include_router(assets.router)

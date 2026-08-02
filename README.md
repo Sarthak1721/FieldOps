@@ -97,7 +97,8 @@ ruff format .       # format
 - [x] Phase 1 — scaffolding, config, logging, health endpoint, first tests
 - [x] Phase 2 — PostgreSQL, SQLAlchemy, Alembic migrations, Asset model
 - [x] Phase 3 — assets CRUD, error handling, sorting, status transitions, soft delete
-- [ ] Phase 4 — auth: JWT, bcrypt, roles
+- [x] Phase 4A — users, bcrypt, JWT access + refresh tokens
+- [ ] Phase 4B — role enforcement, logout/revocation, login rate limiting
 - [ ] Phase 5 — inspections, relationships, pagination, filtering
 - [ ] Phase 6 — PDF upload, chunking, embeddings, pgvector, RAG
 - [ ] Phase 7 — React + Vite + Tailwind frontend
