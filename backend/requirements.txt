@@ -11,3 +11,11 @@ fastapi==0.115.6          # web framework: routing, validation, OpenAPI docs
 uvicorn[standard]==0.34.0 # ASGI server that actually runs the app
 pydantic==2.10.4          # data validation + serialization engine
 pydantic-settings==2.7.0  # reads/validates environment variables into a class
+
+# --- Phase 2: database -----------------------------------------------------
+sqlalchemy[asyncio]==2.0.36  # ORM + Core. The [asyncio] extra pulls in
+                             # greenlet, which SQLAlchemy uses to bridge its
+                             # synchronous internals into async/await.
+asyncpg==0.30.0              # the async PostgreSQL DRIVER. SQLAlchemy speaks
+                             # SQL; asyncpg speaks Postgres' binary wire
+                             # protocol over a socket. Two different jobs.

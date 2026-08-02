@@ -1,0 +1,91 @@
+"""The declarative Base every ORM model inherits from.
+
+This lives in its own tiny module on purpose. `Base` must be importable
+without importing any model, otherwise you get circular imports the moment
+two models reference each other.
+"""
+
+from datetime import datetime
+
+from sqlalchemy import DateTime, MetaData, func
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+
+# ---------------------------------------------------------------------------
+# Naming convention for database CONSTRAINTS and INDEXES.
+#
+# Why bother? Because if you don't name them, Postgres invents names, and
+# Alembic autogenerate then produces migrations full of unpredictable
+# identifiers like `ix_asset_name_a3f2b1`. Worse, DROPPING an unnamed
+# constraint in a later migration becomes guesswork.
+#
+# Setting this ONCE, before you have any tables, makes every constraint name
+# deterministic and identical across every environment. Retrofitting it onto
+# a live database is a genuinely miserable job. This is the single highest
+# value four lines of SQLAlchemy config there is.
+#
+#   ix_  index          %(column_0_label)s  -> ix_asset_tag
+#   uq_  unique         table + column      -> uq_asset_tag
+#   ck_  check          table + name        -> ck_asset_status_valid
+#   fk_  foreign key    table + col + ref   -> fk_inspection_asset_id_asset
+#   pk_  primary key    table               -> pk_asset
+# ---------------------------------------------------------------------------
+NAMING_CONVENTION = {
+    "ix": "ix_%(column_0_label)s",
+    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ck": "ck_%(table_name)s_%(constraint_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "pk": "pk_%(table_name)s",
+}
+
+
+class Base(DeclarativeBase):
+    """Root of the ORM class hierarchy.
+
+    DeclarativeBase is the SQLAlchemy 2.0 style. Older tutorials use
+    `Base = declarative_base()` — that is the 1.x API and it does not give
+    you the typed `Mapped[...]` annotations we rely on below.
+
+    Every subclass gets registered in `Base.metadata`, which is the
+    in-memory catalogue of your whole schema. Alembic diffs that catalogue
+    against the real database to generate migrations.
+    """
+
+    metadata = MetaData(naming_convention=NAMING_CONVENTION)
+
+
+class TimestampMixin:
+    """Adds created_at / updated_at to any model that inherits it.
+
+    A MIXIN, not a base class — it is not a table itself. Composition over
+    inheritance: a model can pick up timestamps without being forced into a
+    deeper class hierarchy.
+
+    Why every table wants these: "when did this row appear?" and "when did
+    it last change?" are the first two questions asked in every single
+    production incident. Adding them later means backfilling NULLs forever.
+    """
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        # server_default => the DATABASE fills this in, not Python.
+        # That matters because rows can also be inserted by a migration,
+        # a bulk COPY, or a DBA at a psql prompt — none of which run your
+        # Python code. Put the guarantee where the data lives.
+        server_default=func.now(),
+        nullable=False,
+    )
+
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        # onupdate is applied by SQLAlchemy on ORM updates. A database
+        # TRIGGER would be stricter (it also catches raw SQL updates); we
+        # trade that for simplicity and revisit it if it ever matters.
+        onupdate=func.now(),
+        nullable=False,
+    )
+
+    # NOTE: DateTime(timezone=True) => Postgres TIMESTAMPTZ, which stores an
+    # absolute instant in UTC. NEVER use a naive timestamp for events. The
+    # day your app runs in two regions, or the day the clocks change, naive
+    # timestamps become unrecoverable ambiguity.

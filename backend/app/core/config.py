@@ -7,8 +7,9 @@ os.environ directly — everything goes through the Settings object below.
 
 from functools import lru_cache
 from typing import Literal
+from urllib.parse import quote_plus
 
-from pydantic import model_validator
+from pydantic import SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -33,19 +34,48 @@ class Settings(BaseSettings):
         extra="ignore",           # unknown vars in .env don't crash us
     )
 
-    # --- Identity -----------------------------------------------------------
+    # === Identity ===========================================================
     PROJECT_NAME: str = "FieldOps AI"
     APP_VERSION: str = "0.1.0"
     API_V1_PREFIX: str = "/api/v1"
 
-    # --- Runtime behaviour --------------------------------------------------
+    # === Runtime behaviour ==================================================
     # Literal[...] means pydantic rejects any value outside this set.
     # A typo like ENVIRONMENT=prod fails at boot, not in production.
     ENVIRONMENT: Literal["local", "test", "staging", "production"] = "local"
     DEBUG: bool = False
     LOG_LEVEL: Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"] = "INFO"
 
-    # --- Derived values -----------------------------------------------------
+    # === Database ===========================================================
+    POSTGRES_USER: str = "fieldops"
+    # SecretStr wraps the value so that printing it, logging it, or dumping
+    # the Settings object shows "**********" instead of the password.
+    # You get the real value only via .get_secret_value() — an explicit,
+    # greppable act. This is how you stop credentials leaking into logs,
+    # tracebacks and error-reporting tools like Sentry.
+    POSTGRES_PASSWORD: SecretStr = SecretStr("fieldops_dev_password")
+    POSTGRES_HOST: str = "localhost"
+    POSTGRES_PORT: int = 5433
+    POSTGRES_DB: str = "fieldops"
+
+    # Managed platforms hand you one connection string instead of parts.
+    # When present it overrides the five fields above.
+    DATABASE_URL: str | None = None
+
+    # === Connection pool ====================================================
+    DB_ECHO: bool = False
+    DB_POOL_SIZE: int = 5
+    DB_MAX_OVERFLOW: int = 10
+    DB_POOL_TIMEOUT: int = 30
+    DB_POOL_RECYCLE: int = 1800
+
+    # Hard ceiling on the readiness probe's database check. Must be well
+    # under whatever timeout your load balancer or Kubernetes readinessProbe
+    # uses, otherwise a hanging database makes the PROBE hang, and the
+    # orchestrator can no longer tell "slow" from "dead".
+    DB_HEALTHCHECK_TIMEOUT_SECONDS: float = 5.0
+
+    # === Derived values =====================================================
     @property
     def is_production(self) -> bool:
         """Read as `settings.is_production` — computed, never stored.
@@ -65,7 +95,49 @@ class Settings(BaseSettings):
         """
         return None if self.is_production else "/docs"
 
-    # --- Cross-field validation ---------------------------------------------
+    @property
+    def sqlalchemy_database_uri(self) -> str:
+        """The DSN (Data Source Name) SQLAlchemy connects with.
+
+        Shape:  postgresql+asyncpg://user:password@host:port/database
+                ^^^^^^^^^^ ^^^^^^^
+                dialect    driver
+
+        The dialect is the SQL flavour SQLAlchemy generates (Postgres vs
+        MySQL vs SQLite). The driver is the library that actually speaks
+        the wire protocol. Swapping `asyncpg` for `psycopg` changes the
+        driver without changing a single query.
+
+        quote_plus() percent-encodes the password. A password containing
+        `@`, `/`, `#` or `:` would otherwise be parsed as URL structure —
+        an extremely common and extremely confusing production bug.
+        """
+        if self.DATABASE_URL:
+            return self.DATABASE_URL
+
+        password = quote_plus(self.POSTGRES_PASSWORD.get_secret_value())
+        return (
+            f"postgresql+asyncpg://{self.POSTGRES_USER}:{password}"
+            f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        )
+
+    @property
+    def safe_database_uri(self) -> str:
+        """The same DSN with the password masked — SAFE TO LOG.
+
+        Never log `sqlalchemy_database_uri`. Connection strings end up in
+        startup logs, crash reports and support tickets, and they contain
+        a live credential. Having a deliberately safe variant means the
+        correct choice is also the convenient one.
+        """
+        if self.DATABASE_URL:
+            return "<from DATABASE_URL>"
+        return (
+            f"postgresql+asyncpg://{self.POSTGRES_USER}:***"
+            f"@{self.POSTGRES_HOST}:{self.POSTGRES_PORT}/{self.POSTGRES_DB}"
+        )
+
+    # === Cross-field validation =============================================
     @model_validator(mode="after")
     def _forbid_debug_in_production(self) -> "Settings":
         """Refuse to start a production process with DEBUG enabled.
@@ -87,6 +159,21 @@ class Settings(BaseSettings):
             raise ValueError(
                 "DEBUG must be false when ENVIRONMENT=production. "
                 "Debug mode leaks stack traces containing credentials."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _forbid_sql_echo_in_production(self) -> "Settings":
+        """DB_ECHO writes every SQL statement — including parameter values.
+
+        In production that means customer data, and eventually credentials,
+        streaming into your log aggregator in plaintext. It is also a
+        serious performance drag under load.
+        """
+        if self.is_production and self.DB_ECHO:
+            raise ValueError(
+                "DB_ECHO must be false when ENVIRONMENT=production. "
+                "SQL echo logs query parameters, which contain user data."
             )
         return self
 
