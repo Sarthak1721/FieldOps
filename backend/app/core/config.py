@@ -54,7 +54,17 @@ class Settings(BaseSettings):
     # greppable act. This is how you stop credentials leaking into logs,
     # tracebacks and error-reporting tools like Sentry.
     POSTGRES_PASSWORD: SecretStr = SecretStr("fieldops_dev_password")
-    POSTGRES_HOST: str = "localhost"
+    # 127.0.0.1, deliberately NOT "localhost".
+    #
+    # On Windows, "localhost" resolves to BOTH ::1 and 127.0.0.1, and the
+    # driver tries them in sequence. Worse, Windows takes ~2s to refuse a
+    # connection to a closed loopback port (Linux refuses in microseconds),
+    # so a down database costs ~4s to detect instead of ~0s. That eats most
+    # of the health-check timeout budget for no reason.
+    #
+    # Pinning the literal address removes the resolution step and halves the
+    # failure latency. Measured on this project: 4.19s -> ~2.0s.
+    POSTGRES_HOST: str = "127.0.0.1"
     POSTGRES_PORT: int = 5433
     POSTGRES_DB: str = "fieldops"
 

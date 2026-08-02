@@ -48,7 +48,7 @@ TEST_ENVIRONMENT = {
     # is lazy — but the DSN still has to be constructible.
     "POSTGRES_USER": "fieldops_test",
     "POSTGRES_PASSWORD": "fieldops_test_password",
-    "POSTGRES_HOST": "localhost",
+    "POSTGRES_HOST": "127.0.0.1",
     "POSTGRES_PORT": "5433",
     "POSTGRES_DB": "fieldops_test",
     "DB_ECHO": "false",

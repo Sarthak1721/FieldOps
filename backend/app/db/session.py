@@ -202,10 +202,28 @@ async def check_database_connection() -> bool:
             timeout=settings.DB_HEALTHCHECK_TIMEOUT_SECONDS,
         )
         return True
-    except TimeoutError:
-        # asyncio.TimeoutError is an alias of the builtin from Python 3.11.
-        # Logged separately: "the database is slow" and "the database is
-        # unreachable" are different incidents with different responses.
+    except asyncio.TimeoutError:
+        # MUST be asyncio.TimeoutError, NOT the builtin TimeoutError.
+        #
+        # They are the same class only from Python 3.11 onward. On 3.10 —
+        # which this project runs — they are unrelated:
+        #
+        #   builtin TimeoutError  -> TimeoutError, OSError, Exception
+        #   asyncio.TimeoutError  -> TimeoutError, Exception
+        #
+        # Two different classes with the same __name__. `except TimeoutError`
+        # is therefore DEAD CODE on 3.10: asyncio.wait_for's timeout falls
+        # straight through to the generic handler below, and a hung database
+        # gets logged as ERROR "connectivity check failed" instead of
+        # WARNING "timed out" — silently destroying the slow-vs-dead
+        # distinction this branch exists to preserve.
+        #
+        # asyncio.wait_for raises asyncio.TimeoutError on every supported
+        # version, so naming it explicitly is correct everywhere.
+        #
+        # Logged at WARNING, not ERROR: "the database is slow" and "the
+        # database is unreachable" are different incidents needing different
+        # responses, and your alerting should be able to tell them apart.
         logger.warning(
             "Database health check timed out after %.1fs",
             settings.DB_HEALTHCHECK_TIMEOUT_SECONDS,

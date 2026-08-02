@@ -13,6 +13,13 @@ pythonpath = ["."]
 # -q  quiet output
 # --strict-markers  a typo'd @pytest.mark.foo becomes an error, not a silent skip
 addopts = "-q --strict-markers"
+# Custom markers must be declared here, because --strict-markers turns an
+# unregistered marker into an ERROR instead of a silently skipped test.
+#   pytest -m "not slow"   fast feedback loop while coding
+#   pytest                 everything, as CI runs it
+markers = [
+    "slow: opens a real socket; takes seconds rather than milliseconds",
+]
 
 [tool.ruff]
 line-length = 88          # Black's default; long enough to read, short enough to diff
