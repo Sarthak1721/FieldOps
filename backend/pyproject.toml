@@ -23,6 +23,18 @@ markers = [
 
 [tool.ruff]
 line-length = 88          # Black's default; long enough to read, short enough to diff
+
+# Generated migration files are excluded from linting.
+#
+# Alembic writes them, not us, and their DDL lines are legitimately long. More
+# importantly a migration is a HISTORICAL RECORD: once it has run anywhere, you
+# never edit it again, because changing an applied migration means different
+# environments silently have different schemas. Reformatting them would create
+# churn in files that must stay frozen.
+#
+# Note this excludes only `alembic/versions/`. `alembic/env.py` is OUR code and
+# stays linted.
+extend-exclude = ["alembic/versions"]
 # MUST match the Python version we actually run — locally and in production.
 # Ruff uses this to decide which modernisations are safe to suggest; claiming
 # py311 while running 3.10 means it can propose syntax that crashes at runtime.

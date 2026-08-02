@@ -1,1 +1,30 @@
-"""SQLAlchemy ORM models — the shape of the DATABASE. Added in Phase 3."""
+"""SQLAlchemy ORM models — the shape of the DATABASE.
+
+EVERY model must be imported here, and this module must be imported by
+Alembic's env.py.
+
+Why: a model class only registers itself in `Base.metadata` when its module
+is IMPORTED. Alembic generates migrations by diffing `Base.metadata` against
+the live database — so a model nobody imported is invisible to Alembic, and
+autogenerate will cheerfully produce a migration that DROPS the table it
+does not know about.
+
+That failure is silent and destructive. This file is the guard against it.
+"""
+
+from app.models.asset import (
+    Asset,
+    AssetCriticality,
+    AssetStatus,
+    AssetType,
+)
+
+# __all__ documents the public surface of the package and stops linters
+# flagging these imports as unused — they exist for their side effect
+# (registering the mapping) as much as for re-export.
+__all__ = [
+    "Asset",
+    "AssetCriticality",
+    "AssetStatus",
+    "AssetType",
+]

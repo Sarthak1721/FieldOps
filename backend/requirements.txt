@@ -19,3 +19,7 @@ sqlalchemy[asyncio]==2.0.36  # ORM + Core. The [asyncio] extra pulls in
 asyncpg==0.30.0              # the async PostgreSQL DRIVER. SQLAlchemy speaks
                              # SQL; asyncpg speaks Postgres' binary wire
                              # protocol over a socket. Two different jobs.
+alembic==1.14.0              # schema migrations: versioned, reviewable,
+                             # reversible changes to the database structure.
+                             # Runtime, not dev-only — production deploys run
+                             # `alembic upgrade head` before starting the app.

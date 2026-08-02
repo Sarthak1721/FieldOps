@@ -11,3 +11,26 @@
 pytest==8.3.4     # test runner
 httpx==0.28.1     # HTTP client; FastAPI's TestClient is built on it
 ruff==0.8.6       # linter + formatter (replaces flake8 + isort + black)
+
+# ---------------------------------------------------------------------------
+# tzdata — the IANA timezone database, as a Python package.
+#
+# DO NOT DELETE THIS AS "UNUSED". Nothing imports it. It is a DATA dependency:
+# Python's stdlib zoneinfo reads the operating system's timezone database, and
+# Windows does not ship one. Without this package, ZoneInfo("UTC") raises
+# ZoneInfoNotFoundError on Windows and works fine everywhere else.
+#
+# We need it because alembic.ini sets `timezone = UTC`, so that migration
+# filenames carry a UTC timestamp and their ordering does not depend on which
+# developer's laptop generated them.
+#
+# WHY DEV AND NOT RUNTIME: `timezone` is read only when WRITING a revision
+# file (`alembic revision`), never when applying one (`alembic upgrade`).
+# Production runs upgrades, never revisions, so it never needs this. Alembic
+# itself IS a runtime dependency for exactly that reason.
+#
+# The `; sys_platform == "win32"` marker (PEP 508) means pip skips it entirely
+# on Linux and macOS, where the OS already provides the data. Environment
+# markers are better than a comment for this: they are enforced, not advisory.
+# ---------------------------------------------------------------------------
+tzdata==2026.3 ; sys_platform == "win32"

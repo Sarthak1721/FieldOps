@@ -23,17 +23,37 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 # a live database is a genuinely miserable job. This is the single highest
 # value four lines of SQLAlchemy config there is.
 #
-#   ix_  index          %(column_0_label)s  -> ix_asset_tag
-#   uq_  unique         table + column      -> uq_asset_tag
-#   ck_  check          table + name        -> ck_asset_status_valid
-#   fk_  foreign key    table + col + ref   -> fk_inspection_asset_id_asset
-#   pk_  primary key    table               -> pk_asset
+#   ix_  index          -> ix_assets_status_criticality
+#   uq_  unique         -> uq_assets_tag
+#   ck_  check          -> ck_assets_asset_status
+#   fk_  foreign key    -> fk_inspections_asset_id_assets
+#   pk_  primary key    -> pk_assets
+#
+# NOTE the %(column_0_N_name)s token, which is doing real work.
+#
+# The obvious template is %(column_0_label)s — and it is what most tutorials
+# use. But as the name says, it only sees column ZERO. A composite index on
+# (status, criticality) would be named `ix_assets_status`, silently dropping
+# the second column from its own name. Two different composite indexes
+# starting with the same column would then COLLIDE.
+#
+# %(column_0_N_name)s expands to every column joined by underscores, so
+# composite constraints name themselves correctly and you never have to pass
+# a name by hand. Verified:
+#
+#   given a composite index on (status, criticality):
+#     ix_%(column_0_label)s            -> ix_assets_status
+#     ix_%(table_name)s_%(column_0_N_name)s
+#                                      -> ix_assets_status_criticality
+#
+# For single-column constraints both templates produce identical names, so
+# this is strictly better with no downside.
 # ---------------------------------------------------------------------------
 NAMING_CONVENTION = {
-    "ix": "ix_%(column_0_label)s",
-    "uq": "uq_%(table_name)s_%(column_0_name)s",
+    "ix": "ix_%(table_name)s_%(column_0_N_name)s",
+    "uq": "uq_%(table_name)s_%(column_0_N_name)s",
     "ck": "ck_%(table_name)s_%(constraint_name)s",
-    "fk": "fk_%(table_name)s_%(column_0_name)s_%(referred_table_name)s",
+    "fk": "fk_%(table_name)s_%(column_0_N_name)s_%(referred_table_name)s",
     "pk": "pk_%(table_name)s",
 }
 
