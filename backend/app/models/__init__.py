@@ -18,6 +18,7 @@ from app.models.asset import (
     AssetStatus,
     AssetType,
 )
+from app.models.inspection import Inspection, InspectionResult
 from app.models.token import RevokedToken
 from app.models.user import User, UserRole
 
@@ -29,6 +30,8 @@ __all__ = [
     "AssetCriticality",
     "AssetStatus",
     "AssetType",
+    "Inspection",
+    "InspectionResult",
     "RevokedToken",
     "User",
     "UserRole",

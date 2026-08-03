@@ -7,11 +7,19 @@ inspections hang off it, and in Phase 6 equipment manuals are indexed against it
 
 import enum
 from datetime import date, datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import BigInteger, Date, DateTime, Enum, Index, String, Text, text
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
+
+if TYPE_CHECKING:
+    # Import ONLY for type checkers. At runtime this block does not execute,
+    # which is what breaks the import cycle: app.models.inspection imports
+    # this module, so importing it back here for real would deadlock.
+    # SQLAlchemy resolves the string "Inspection" from its registry instead.
+    from app.models.inspection import Inspection
 
 
 class AssetType(str, enum.Enum):
@@ -232,6 +240,28 @@ class Asset(Base, TimestampMixin):
     # repository and nowhere else.
     deleted_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), default=None
+    )
+
+    # --- Relationships ------------------------------------------------------
+    # The other side of Inspection.asset.
+    #
+    # lazy="raise" for the same reason as there: touching asset.inspections
+    # without having explicitly loaded it is an error, not a silent query.
+    # Loop over 50 assets touching .inspections and you would otherwise emit
+    # 51 queries and never notice until production.
+    #
+    # The type is a STRING ("Inspection"), because app.models.inspection
+    # imports THIS module. A real import here would be circular; SQLAlchemy
+    # resolves the name later, once every model is registered.
+    #
+    # No cascade="all, delete-orphan": deleting an asset must NOT delete its
+    # inspection history. The database enforces that with ON DELETE RESTRICT,
+    # and adding a cascade here would have the ORM cheerfully delete the
+    # children first and defeat it.
+    inspections: Mapped[list["Inspection"]] = relationship(
+        lazy="raise",
+        back_populates="asset",
+        order_by="Inspection.performed_at.desc()",
     )
 
     @property

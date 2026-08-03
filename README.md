@@ -99,7 +99,7 @@ ruff format .       # format
 - [x] Phase 3 — assets CRUD, error handling, sorting, status transitions, soft delete
 - [x] Phase 4A — users, bcrypt, JWT access + refresh tokens
 - [x] Phase 4B — role enforcement, logout/revocation, login rate limiting
-- [ ] Phase 5 — inspections, relationships, pagination, filtering
+- [x] Phase 5 — inspections, relationships, eager loading, the N+1 problem
 - [ ] Phase 6 — PDF upload, chunking, embeddings, pgvector, RAG
 - [ ] Phase 7 — React + Vite + Tailwind frontend
 - [ ] Phase 8 — Docker, GitHub Actions, deployment
