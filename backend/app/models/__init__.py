@@ -18,6 +18,7 @@ from app.models.asset import (
     AssetStatus,
     AssetType,
 )
+from app.models.token import RevokedToken
 from app.models.user import User, UserRole
 
 # __all__ documents the public surface of the package and stops linters
@@ -28,6 +29,7 @@ __all__ = [
     "AssetCriticality",
     "AssetStatus",
     "AssetType",
+    "RevokedToken",
     "User",
     "UserRole",
 ]

@@ -2,7 +2,7 @@
 
 import enum
 
-from sqlalchemy import BigInteger, Boolean, Enum, Index, String, text
+from sqlalchemy import BigInteger, Boolean, Enum, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, TimestampMixin
@@ -85,6 +85,26 @@ class User(Base, TimestampMixin):
     # user you deactivated keeps working until their access token expires.
     is_active: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
+    )
+
+    # "LOG OUT EVERYWHERE", implemented in one integer.
+    #
+    # Every token this user is issued embeds the current value as a `ver`
+    # claim. get_current_user compares the claim to this column and rejects
+    # any mismatch, so bumping this number invalidates every token that user
+    # holds — instantly, on every device, including access tokens that have
+    # not expired.
+    #
+    # THE COST IS ZERO, and that is the interesting part. Checking it needs
+    # the user row, which get_current_user already loads on every request in
+    # order to honour is_active. A design decision made in Phase 4A for one
+    # reason turns out to make immediate revocation free. That is what good
+    # layering buys you.
+    #
+    # Bump this on: logout-everywhere, password change, and any suspicion of
+    # compromise.
+    token_version: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=1, server_default=text("1")
     )
 
     __table_args__ = (
