@@ -1,13 +1,17 @@
 """Authentication endpoints."""
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, Response, status
 
 from app.api.deps import (
     AuthServiceDep,
     CurrentAdmin,
     CurrentUser,
-    rate_limit_login,
+    LoginRateLimitKey,
+    get_login_limiter,
 )
+from app.core.rate_limit import SlidingWindowRateLimiter
 from app.schemas.auth import LoginRequest, RefreshRequest, TokenPair
 from app.schemas.user import UserCreate, UserRead
 
@@ -69,13 +73,17 @@ async def create_user(
     # the handler, so it runs BEFORE any password hashing happens. A throttled
     # request should cost us nothing — otherwise the limiter itself becomes
     # the denial-of-service, burning 250ms of bcrypt per rejected attempt.
-    dependencies=[Depends(rate_limit_login)],
     responses={
         401: {"description": "Invalid credentials."},
         429: {"description": "Too many attempts."},
     },
 )
-async def login(payload: LoginRequest, auth_service: AuthServiceDep) -> TokenPair:
+async def login(
+    payload: LoginRequest,
+    auth_service: AuthServiceDep,
+    limit_key: LoginRateLimitKey,
+    limiter: Annotated[SlidingWindowRateLimiter, Depends(get_login_limiter)],
+) -> TokenPair:
     """Authenticate and receive an access/refresh pair.
 
     A POST, even though it reads rather than writes, for two reasons: GET
@@ -85,6 +93,14 @@ async def login(payload: LoginRequest, auth_service: AuthServiceDep) -> TokenPai
     response containing credentials.
     """
     user = await auth_service.authenticate(payload.email, payload.password)
+
+    # Clear the throttle on SUCCESS. Without this the counter includes
+    # successful logins, so someone who mistypes twice and then gets it right
+    # is three attempts into a five-attempt budget — and a shared office
+    # address exhausts it in seconds. The limit exists to slow down GUESSING,
+    # not to ration correct logins.
+    limiter.reset(limit_key)
+
     access, refresh, expires_in = auth_service.issue_tokens(user)
     return TokenPair(
         access_token=access, refresh_token=refresh, expires_in=expires_in

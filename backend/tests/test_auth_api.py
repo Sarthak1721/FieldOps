@@ -319,6 +319,45 @@ async def test_login_is_rate_limited(
     assert codes[5:] == [429] * 2
 
 
+async def test_a_successful_login_clears_the_throttle(
+    api_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """REGRESSION TEST for a real bug.
+
+    The limiter's own docstring promised reset-on-success, and nothing ever
+    called it. The counter therefore included SUCCESSFUL logins — so someone
+    who mistyped twice, got it right, then signed in on a second device was
+    four attempts into a five-attempt budget, and a shared office address
+    exhausted it in seconds.
+
+    The defect's shape was worse than its effect: the documentation WAS the
+    specification and it was lying. Nobody writes a test for behaviour the
+    comments say is already handled.
+
+    The limit exists to slow down GUESSING, not to ration correct logins.
+    """
+    user = await create_user_directly(
+        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+    )
+    wrong = {"email": EMAIL, "password": "wrong-password-entirely"}
+
+    # Burn four of the five attempts.
+    for _ in range(4):
+        assert (await api_client.post(LOGIN, json=wrong)).status_code == 401
+
+    # A correct login must succeed AND clear the counter.
+    await login(api_client, user.email)
+
+    # Four more failures must still be 401s, not 429s. Without the reset the
+    # very first of these would be rejected.
+    for attempt in range(4):
+        response = await api_client.post(LOGIN, json=wrong)
+        assert response.status_code == 401, (
+            f"Attempt {attempt + 1} after a successful login returned "
+            f"{response.status_code}; the throttle was not cleared."
+        )
+
+
 async def test_rate_limit_response_includes_retry_after(
     api_client: AsyncClient,
 ) -> None:

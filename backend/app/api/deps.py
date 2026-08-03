@@ -28,11 +28,13 @@ from app.core.rate_limit import SlidingWindowRateLimiter
 from app.db.session import get_db
 from app.models.user import User, UserRole
 from app.repositories.asset import AssetRepository
+from app.repositories.inspection import InspectionRepository
 from app.repositories.token import RevokedTokenRepository
 from app.repositories.user import UserRepository
 from app.schemas.sorting import AssetSortField, SortOrder
 from app.services.asset import AssetService
 from app.services.auth import AuthService
+from app.services.inspection import InspectionService
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +63,32 @@ def get_asset_service(
 
 
 AssetServiceDep = Annotated[AssetService, Depends(get_asset_service)]
+
+
+def get_inspection_repository(session: DbSession) -> InspectionRepository:
+    return InspectionRepository(session)
+
+
+def get_inspection_service(
+    repository: Annotated[
+        InspectionRepository, Depends(get_inspection_repository)
+    ],
+    assets: Annotated[AssetRepository, Depends(get_asset_repository)],
+    session: DbSession,
+) -> InspectionService:
+    """Wire a service that needs TWO repositories.
+
+    Both resolve to the same session, because FastAPI caches each dependency
+    per request. That is essential rather than incidental: if the inspection
+    and asset repositories held different sessions, the service could not
+    write an inspection and update its asset's status in one transaction.
+    """
+    return InspectionService(repository, assets, session)
+
+
+InspectionServiceDep = Annotated[
+    InspectionService, Depends(get_inspection_service)
+]
 
 
 class PaginationParams:
@@ -276,7 +304,7 @@ def get_login_limiter() -> SlidingWindowRateLimiter:
 def rate_limit_login(
     request: Request,
     limiter: Annotated[SlidingWindowRateLimiter, Depends(get_login_limiter)],
-) -> None:
+) -> str:
     """Throttle login attempts by client address.
 
     KEYED ON IP, WHICH IS AN IMPERFECT CHOICE and worth naming:
@@ -297,7 +325,25 @@ def rate_limit_login(
     limitation rather than a surprise.
     """
     client = request.client.host if request.client else "unknown"
+    key = f"login:{client}"
 
-    if not limiter.check(f"login:{client}"):
+    if not limiter.check(key):
         logger.warning("Rate limit exceeded for login from %s", client)
         raise RateLimitedError()
+
+    # RETURNS THE KEY so the route can clear it after a SUCCESSFUL login.
+    #
+    # This was a real bug: the limiter's own docstring promised
+    # reset-on-success and nothing ever called it. The counter therefore
+    # included successful logins, so a user who mistyped twice, got it right,
+    # then signed in on a second device was four attempts into a five-attempt
+    # budget — and a shared office address burned through it in seconds.
+    #
+    # Worse than the behaviour was the shape of the defect: the docstring WAS
+    # the specification, and it was lying. Nobody writes a test for something
+    # the comments say is already handled.
+    return key
+
+
+#: Route signature helper: `limit_key: LoginRateLimitKey`.
+LoginRateLimitKey = Annotated[str, Depends(rate_limit_login)]
