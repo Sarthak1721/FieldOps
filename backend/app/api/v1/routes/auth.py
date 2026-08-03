@@ -1,8 +1,13 @@
 """Authentication endpoints."""
 
-from fastapi import APIRouter, status
+from fastapi import APIRouter, Depends, Response, status
 
-from app.api.deps import AuthServiceDep, CurrentUser
+from app.api.deps import (
+    AuthServiceDep,
+    CurrentAdmin,
+    CurrentUser,
+    rate_limit_login,
+)
 from app.schemas.auth import LoginRequest, RefreshRequest, TokenPair
 from app.schemas.user import UserCreate, UserRead
 
@@ -10,26 +15,44 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 
 @router.post(
-    "/register",
+    "/users",
     response_model=UserRead,
     status_code=status.HTTP_201_CREATED,
-    summary="Create an account",
-    responses={409: {"description": "That email is already registered."}},
+    summary="Create an account (admin only)",
+    responses={
+        401: {"description": "Not authenticated."},
+        403: {"description": "Requires the admin role."},
+        409: {"description": "That email is already registered."},
+    },
 )
-async def register(payload: UserCreate, auth_service: AuthServiceDep) -> UserRead:
-    """Create a user.
+async def create_user(
+    payload: UserCreate,
+    auth_service: AuthServiceDep,
+    _admin: CurrentAdmin,
+) -> UserRead:
+    """Create a user. ADMIN ONLY.
 
-    OPEN FOR NOW, AND THAT IS A KNOWN GAP. Anyone can register, and worse,
-    anyone can register with `role: "admin"` — because UserCreate accepts a
-    role and nothing here checks who is asking.
+    In Phase 4A this was an open `/auth/register` that accepted a `role` —
+    so anyone could self-register as an admin. That is a real, shipped-to-
+    production class of vulnerability, and closing it is the single most
+    important change in Phase 4B.
 
-    That is closed in Phase 4B, where this endpoint requires an admin and
-    role assignment becomes a privileged operation. It is called out here
-    rather than left to be discovered, because "self-service admin
-    registration" is a genuine, shipped-to-production class of vulnerability.
+    Two things fixed it:
+      * `_admin: CurrentAdmin` — the requirement is in the SIGNATURE, so it
+        appears in the OpenAPI schema and cannot be forgotten in a branch,
+      * the path moved from `/auth/register` to `/auth/users`, because this
+        is no longer self-service registration. It is an admin creating an
+        account, and the URL should say so.
 
-    Note the response is UserRead, which has no password_hash field — so
-    even though the service returns the full ORM object, FastAPI strips it.
+    The leading underscore on `_admin` signals the parameter exists for its
+    side effect — the authorization check — rather than to be used in the
+    body. Ruff would otherwise flag it as unused.
+
+    THE BOOTSTRAP PROBLEM this creates: if only admins can create users, who
+    creates the first admin? Answer: not an HTTP endpoint. A CLI command or
+    a one-off migration, run by someone with server access. Any endpoint that
+    "creates the first admin if none exists" is a backdoor waiting for a race
+    condition.
     """
     user = await auth_service.register(payload)
     return UserRead.model_validate(user)
@@ -42,7 +65,15 @@ async def register(payload: UserCreate, auth_service: AuthServiceDep) -> UserRea
     # tokens are credentials, not something you can later GET by URL.
     status_code=status.HTTP_200_OK,
     summary="Exchange credentials for tokens",
-    responses={401: {"description": "Invalid credentials."}},
+    # The rate limiter is attached as a dependency rather than called inside
+    # the handler, so it runs BEFORE any password hashing happens. A throttled
+    # request should cost us nothing — otherwise the limiter itself becomes
+    # the denial-of-service, burning 250ms of bcrypt per rejected attempt.
+    dependencies=[Depends(rate_limit_login)],
+    responses={
+        401: {"description": "Invalid credentials."},
+        429: {"description": "Too many attempts."},
+    },
 )
 async def login(payload: LoginRequest, auth_service: AuthServiceDep) -> TokenPair:
     """Authenticate and receive an access/refresh pair.
@@ -86,6 +117,65 @@ async def refresh(
     return TokenPair(
         access_token=access, refresh_token=new_refresh, expires_in=expires_in
     )
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Log out of this session",
+)
+async def logout(
+    payload: RefreshRequest, auth_service: AuthServiceDep
+) -> Response:
+    """Revoke this session's refresh token.
+
+    ALWAYS 204, even for a token that is already expired, already revoked, or
+    complete nonsense. Logout must be idempotent and must never fail —
+    returning an error would leave a client stuck "logged in" in its UI with
+    no way out.
+
+    HONEST LIMITATION: the ACCESS token keeps working until it expires, up to
+    15 minutes. Killing it immediately would mean a denylist lookup on every
+    single request across the whole API — a permanent cost on every endpoint
+    to shorten a fifteen-minute window on a rare action. Use /logout-all when
+    that window actually matters.
+
+    Requires no authentication: the refresh token in the body IS the
+    credential. Demanding a valid access token as well would make logout
+    impossible for exactly the users who most need it — the ones whose access
+    token has expired.
+    """
+    await auth_service.logout(payload.refresh_token)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/logout-all",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Log out of every session, immediately",
+    responses={401: {"description": "Not authenticated."}},
+)
+async def logout_all(
+    current_user: CurrentUser, auth_service: AuthServiceDep
+) -> Response:
+    """Invalidate every token this user holds, on every device, right now.
+
+    Implemented as one integer increment on `users.token_version`. Every
+    issued token carries the old value as a `ver` claim, and every
+    authenticated request already compares it — so all of them, including
+    unexpired access tokens, stop working on the next request.
+
+    The check is FREE because get_current_user already loads the user row to
+    honour `is_active`. A design decision made in Phase 4A for an unrelated
+    reason is what makes immediate global revocation cost nothing.
+
+    This is the "my laptop was stolen" button, and the one that should fire
+    automatically whenever a password changes.
+    """
+    await auth_service.logout_everywhere(current_user)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(

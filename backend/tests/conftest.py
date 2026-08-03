@@ -16,12 +16,15 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from app.api.deps import get_login_limiter
 from app.core.config import get_settings
+from app.core.security import hash_password
 
 # Import the FACTORY, never app.main. Importing app.main executes
 # `app = create_app()` at module scope, which reads .env before any fixture
 # has run — and that is precisely the leakage this file exists to prevent.
 from app.factory import create_app
+from app.models.user import User, UserRole
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -276,32 +279,87 @@ async def api_client(db_session: AsyncSession) -> AsyncIterator[AsyncClient]:
 # ---------------------------------------------------------------------------
 
 
-async def register_and_login(
-    client: AsyncClient,
-    *,
-    email: str = "tech@example.com",
-    password: str = "correct-horse-battery",
-    role: str = "technician",
-    full_name: str = "Test Technician",
-) -> dict[str, str]:
-    """Create a user and return their token pair.
+DEFAULT_PASSWORD = "correct-horse-battery"
 
-    A plain async function rather than a fixture, because tests need SEVERAL
-    users with different roles and a fixture would force one per test.
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter() -> Iterator[None]:
+    """Clear login throttle counters between tests.
+
+    The limiter is a module-level singleton keyed on client address, and
+    every test in this suite shares the same address. Without this, the sixth
+    test that logs in would get a 429 — a failure with nothing to do with the
+    test, appearing only when the file grew past five cases, and depending on
+    execution order.
+
+    Shared mutable state between tests is exactly the class of problem that
+    has bitten this project three times now (ambient .env, root logging
+    handlers, disabled loggers). Reset it explicitly.
     """
-    await client.post(
-        "/api/v1/auth/register",
-        json={
-            "email": email,
-            "password": password,
-            "role": role,
-            "full_name": full_name,
-        },
+    yield
+    get_login_limiter().reset()
+
+
+async def create_user_directly(
+    session: AsyncSession,
+    *,
+    email: str,
+    role: UserRole,
+    password: str = DEFAULT_PASSWORD,
+    full_name: str = "Test User",
+) -> User:
+    """Insert a user straight into the database, bypassing the API.
+
+    NECESSARY, not a shortcut. Since Phase 4B only an ADMIN may create users
+    — so there is no way to create the first admin over HTTP, by design. A
+    test that needs one has to do what a real deployment does: create it out
+    of band, the way a CLI or a bootstrap migration would.
+
+    This is the test-suite equivalent of the bootstrap problem every
+    admin-only user system has.
+    """
+    user = User(
+        email=email.strip().lower(),
+        full_name=full_name,
+        role=role,
+        password_hash=hash_password(
+            password, rounds=get_settings().BCRYPT_ROUNDS
+        ),
     )
+    session.add(user)
+    await session.commit()
+    await session.refresh(user)
+    return user
+
+
+async def login(
+    client: AsyncClient, email: str, password: str = DEFAULT_PASSWORD
+) -> dict[str, str]:
+    """Log in and return the token pair."""
     response = await client.post(
         "/api/v1/auth/login", json={"email": email, "password": password}
     )
+    assert response.status_code == 200, (
+        f"Login failed for {email}: {response.status_code} {response.text}"
+    )
     return response.json()
+
+
+async def make_client_for_role(
+    client: AsyncClient, session: AsyncSession, role: UserRole
+) -> AsyncClient:
+    """Return the same client with an Authorization header for a fresh user.
+
+    Setting the header on the CLIENT rather than passing it per request keeps
+    the asset tests readable — they are testing asset behaviour, not
+    repeating auth plumbing on every line.
+    """
+    user = await create_user_directly(
+        session, email=f"{role.value}@example.com", role=role
+    )
+    tokens = await login(client, user.email)
+    client.headers.update(auth_header(tokens["access_token"]))
+    return client
 
 
 def auth_header(access_token: str) -> dict[str, str]:
@@ -312,3 +370,31 @@ def auth_header(access_token: str) -> dict[str, str]:
     token problem and is not — a genuinely annoying hour to debug.
     """
     return {"Authorization": f"Bearer {access_token}"}
+
+
+@pytest_asyncio.fixture
+async def technician_client(
+    api_client: AsyncClient, db_session: AsyncSession
+) -> AsyncClient:
+    """A client authenticated as a technician: may read assets, not write."""
+    return await make_client_for_role(
+        api_client, db_session, UserRole.TECHNICIAN
+    )
+
+
+@pytest_asyncio.fixture
+async def supervisor_client(
+    api_client: AsyncClient, db_session: AsyncSession
+) -> AsyncClient:
+    """A client authenticated as a supervisor: full asset access."""
+    return await make_client_for_role(
+        api_client, db_session, UserRole.SUPERVISOR
+    )
+
+
+@pytest_asyncio.fixture
+async def admin_client(
+    api_client: AsyncClient, db_session: AsyncSession
+) -> AsyncClient:
+    """A client authenticated as an admin: may also manage users."""
+    return await make_client_for_role(api_client, db_session, UserRole.ADMIN)

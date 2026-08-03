@@ -6,6 +6,7 @@ token on a websocket connection.
 """
 
 import logging
+from datetime import datetime, timezone
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +21,7 @@ from app.core.security import (
     verify_password,
 )
 from app.models.user import User
+from app.repositories.token import RevokedTokenRepository
 from app.repositories.user import UserRepository
 from app.schemas.user import UserCreate
 
@@ -38,10 +40,12 @@ class AuthService:
     def __init__(
         self,
         repository: UserRepository,
+        revoked_tokens: RevokedTokenRepository,
         session: AsyncSession,
         settings: Settings,
     ) -> None:
         self._repository = repository
+        self._revoked_tokens = revoked_tokens
         self._session = session
         self._settings = settings
 
@@ -128,6 +132,15 @@ class AuthService:
 
     # --- Tokens -------------------------------------------------------------
 
+    def _token_claims(self, user: User) -> dict[str, object]:
+        """Claims shared by both token types.
+
+        `ver` is the user's token_version. Embedding it is what makes
+        "log out everywhere" possible: bump the column and every token
+        carrying an older version stops validating, instantly, everywhere.
+        """
+        return {"ver": user.token_version}
+
     def issue_tokens(self, user: User) -> tuple[str, str, int]:
         """Mint an access/refresh pair. Returns (access, refresh, expires_in).
 
@@ -156,15 +169,21 @@ class AuthService:
             token_type="access",
             settings=self._settings,
             # Claims a route may need without a database round trip.
-            extra_claims={"role": user.role.value, "email": user.email},
+            extra_claims={
+                "role": user.role.value,
+                "email": user.email,
+                **self._token_claims(user),
+            },
         )
         refresh = create_token(
             subject=str(user.id),
             token_type="refresh",
             settings=self._settings,
-            # NOTHING extra. A refresh token exists to prove identity long
-            # enough to mint a new access token; every additional claim is
-            # data sitting in a long-lived, readable credential.
+            # Nothing beyond the version. A refresh token exists to prove
+            # identity long enough to mint a new access token; every
+            # additional claim is data sitting in a long-lived, readable
+            # credential.
+            extra_claims=self._token_claims(user),
         )
         expires_in = self._settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60
         return access, refresh, expires_in
@@ -200,9 +219,28 @@ class AuthService:
             logger.warning("Refresh token had a non-integer subject")
             raise AuthenticationError() from exc
 
+        # Has this specific refresh token been logged out?
+        #
+        # Checked HERE and not on every request, deliberately. A denylist
+        # lookup per request would put a database read keyed on jti in front
+        # of your entire API. /auth/refresh is hit once every 15 minutes per
+        # session, so the same check costs almost nothing here.
+        jti = payload.get("jti")
+        if jti and await self._revoked_tokens.is_revoked(jti):
+            logger.warning("Refresh rejected: token was revoked (jti=%s)", jti)
+            raise AuthenticationError()
+
         user = await self._repository.get_by_id(user_id)
         if user is None or not user.is_active:
             logger.warning("Refresh rejected for user id=%s", user_id)
+            raise AuthenticationError()
+
+        # "Log out everywhere" check. A token minted before the version was
+        # bumped is stale no matter how valid its signature is.
+        if payload.get("ver") != user.token_version:
+            logger.warning(
+                "Refresh rejected: stale token version for user id=%s", user.id
+            )
             raise AuthenticationError()
 
         access, new_refresh, expires_in = self.issue_tokens(user)
@@ -245,4 +283,71 @@ class AuthService:
             logger.info("Rejected token for deactivated user id=%s", user.id)
             raise AuthenticationError()
 
+        # "Log out everywhere", enforced on EVERY request — and it is free,
+        # because we already have the user row loaded for the is_active check
+        # above. No extra query, no denylist lookup, immediate effect.
+        if payload.get("ver") != user.token_version:
+            logger.info("Rejected stale token version for user id=%s", user.id)
+            raise AuthenticationError()
+
         return user
+
+    # --- Logout -------------------------------------------------------------
+
+    async def logout(self, refresh_token: str) -> None:
+        """Revoke ONE session by denylisting its refresh token.
+
+        The access token is deliberately NOT revoked, and that is the honest
+        trade: it keeps working for up to ACCESS_TOKEN_EXPIRE_MINUTES. Killing
+        it would require checking a denylist on every single request, which
+        puts a database read in front of the whole API to shorten a
+        fifteen-minute window.
+
+        Fifteen minutes of residual access on a device the user just logged
+        out of is acceptable. If it is not — a stolen laptop, a compromised
+        account — that is what logout_all is for.
+
+        Invalid tokens are swallowed rather than raising. Logout must be
+        IDEMPOTENT and must never fail: a client whose token already expired
+        still deserves a clean logout, and returning an error would leave
+        them stuck "logged in" in the UI.
+        """
+        try:
+            payload = decode_token(
+                refresh_token, expected_type="refresh", settings=self._settings
+            )
+        except TokenError:
+            logger.info("Logout called with an invalid token; treating as done")
+            return
+
+        jti = payload.get("jti")
+        exp = payload.get("exp")
+        if not jti or not exp:
+            return
+
+        if await self._revoked_tokens.is_revoked(jti):
+            return  # already revoked; nothing to do
+
+        self._revoked_tokens.revoke(
+            jti=jti, expires_at=datetime.fromtimestamp(exp, tz=timezone.utc)
+        )
+        await self._session.commit()
+        logger.info("Revoked refresh token jti=%s", jti)
+
+    async def logout_everywhere(self, user: User) -> None:
+        """Invalidate EVERY token this user holds, immediately.
+
+        One integer increment. Every existing token carries the old `ver`
+        claim, and both resolve_access_token and refresh compare it against
+        this column — so all of them stop working on the next request, on
+        every device, including access tokens that have not expired.
+
+        This is the button you want after a laptop is stolen, and the one
+        that should fire automatically on password change.
+        """
+        user.token_version += 1
+        await self._session.commit()
+        await self._session.refresh(user)
+        logger.info(
+            "Bumped token_version to %s for user id=%s", user.token_version, user.id
+        )

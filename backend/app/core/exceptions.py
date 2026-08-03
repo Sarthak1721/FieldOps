@@ -95,6 +95,20 @@ class PermissionDeniedError(FieldOpsError):
         super().__init__(message)
 
 
+class RateLimitedError(FieldOpsError):
+    """Too many requests from this caller. Maps to 429.
+
+    429 rather than 403: the caller may well be entitled to do this, just not
+    this often. The difference matters to a client — 429 means "wait and
+    retry", 403 means "never".
+    """
+
+    def __init__(
+        self, message: str = "Too many attempts. Please try again shortly."
+    ) -> None:
+        super().__init__(message)
+
+
 class BusinessRuleError(FieldOpsError):
     """An operation is forbidden by a domain rule.
 

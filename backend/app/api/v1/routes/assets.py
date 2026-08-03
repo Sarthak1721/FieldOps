@@ -15,7 +15,13 @@ from typing import Annotated
 
 from fastapi import APIRouter, Path, Query, Response, status
 
-from app.api.deps import AssetServiceDep, PaginationDep, SortDep
+from app.api.deps import (
+    AnyAuthenticatedUser,
+    AssetServiceDep,
+    CurrentSupervisor,
+    PaginationDep,
+    SortDep,
+)
 from app.models.asset import AssetStatus, AssetType
 from app.schemas.asset import (
     AssetCreate,
@@ -43,6 +49,7 @@ AssetIdPath = Annotated[int, Path(ge=1, description="Asset primary key.")]
 async def create_asset(
     payload: AssetCreate,
     service: AssetServiceDep,
+    _user: CurrentSupervisor,
 ) -> AssetRead:
     """Create a new asset.
 
@@ -64,6 +71,7 @@ async def create_asset(
 )
 async def list_assets(
     service: AssetServiceDep,
+    _user: AnyAuthenticatedUser,
     pagination: PaginationDep,
     sort: SortDep,
     status_filter: Annotated[
@@ -109,7 +117,11 @@ async def list_assets(
     summary="Get one asset",
     responses={404: {"description": "No asset with that id."}},
 )
-async def get_asset(asset_id: AssetIdPath, service: AssetServiceDep) -> AssetRead:
+async def get_asset(
+    asset_id: AssetIdPath,
+    service: AssetServiceDep,
+    _user: AnyAuthenticatedUser,
+) -> AssetRead:
     """Fetch a single asset by id."""
     asset = await service.get(asset_id)
     return AssetRead.model_validate(asset)
@@ -126,6 +138,7 @@ async def update_asset(
     asset_id: AssetIdPath,
     payload: AssetUpdate,
     service: AssetServiceDep,
+    _user: CurrentSupervisor,
 ) -> AssetRead:
     """Update only the fields present in the request body.
 
@@ -152,6 +165,7 @@ async def change_asset_status(
     asset_id: AssetIdPath,
     payload: AssetStatusUpdate,
     service: AssetServiceDep,
+    _user: CurrentSupervisor,
 ) -> AssetRead:
     """Move an asset between lifecycle states.
 
@@ -180,7 +194,9 @@ async def change_asset_status(
     },
 )
 async def restore_asset(
-    asset_id: AssetIdPath, service: AssetServiceDep
+    asset_id: AssetIdPath,
+    service: AssetServiceDep,
+    _user: CurrentSupervisor,
 ) -> AssetRead:
     """Undo a soft delete.
 
@@ -206,7 +222,11 @@ async def restore_asset(
     summary="Delete an asset",
     responses={404: {"description": "No asset with that id."}},
 )
-async def delete_asset(asset_id: AssetIdPath, service: AssetServiceDep) -> Response:
+async def delete_asset(
+    asset_id: AssetIdPath,
+    service: AssetServiceDep,
+    _user: CurrentSupervisor,
+) -> Response:
     """SOFT delete: the asset disappears from the API but the row survives.
 
     Recoverable via POST /assets/{id}/restore.

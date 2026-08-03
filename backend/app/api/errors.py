@@ -23,6 +23,7 @@ from app.core.exceptions import (
     FieldOpsError,
     NotFoundError,
     PermissionDeniedError,
+    RateLimitedError,
 )
 
 logger = logging.getLogger(__name__)
@@ -104,6 +105,23 @@ async def permission_denied_handler(
     )
 
 
+async def rate_limited_handler(
+    request: Request, exc: RateLimitedError
+) -> JSONResponse:
+    """429 TOO MANY REQUESTS.
+
+    `Retry-After` is part of the contract (RFC 6585) and tells a
+    well-behaved client exactly how long to wait. Omitting it invites
+    clients to retry immediately in a tight loop, which makes the overload
+    the limit exists to prevent.
+    """
+    return JSONResponse(
+        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+        content=_error_body("rate_limited", exc.message),
+        headers={"Retry-After": "60"},
+    )
+
+
 async def business_rule_handler(
     request: Request, exc: BusinessRuleError
 ) -> JSONResponse:
@@ -181,6 +199,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     """
     app.add_exception_handler(AuthenticationError, authentication_handler)
     app.add_exception_handler(PermissionDeniedError, permission_denied_handler)
+    app.add_exception_handler(RateLimitedError, rate_limited_handler)
     app.add_exception_handler(NotFoundError, not_found_handler)
     app.add_exception_handler(ConflictError, conflict_handler)
     app.add_exception_handler(BusinessRuleError, business_rule_handler)

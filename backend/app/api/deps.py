@@ -10,21 +10,31 @@ test. It is also the "D" in SOLID made concrete: high-level code depends on
 an abstraction (a Depends marker), not on a constructor call.
 """
 
+import logging
+from collections.abc import Callable
 from typing import Annotated
 
-from fastapi import Depends, Query
+from fastapi import Depends, Query, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings, get_settings
-from app.core.exceptions import AuthenticationError
+from app.core.exceptions import (
+    AuthenticationError,
+    PermissionDeniedError,
+    RateLimitedError,
+)
+from app.core.rate_limit import SlidingWindowRateLimiter
 from app.db.session import get_db
-from app.models.user import User
+from app.models.user import User, UserRole
 from app.repositories.asset import AssetRepository
+from app.repositories.token import RevokedTokenRepository
 from app.repositories.user import UserRepository
 from app.schemas.sorting import AssetSortField, SortOrder
 from app.services.asset import AssetService
 from app.services.auth import AuthService
+
+logger = logging.getLogger(__name__)
 
 # Named alias so routes read `db: DbSession` instead of repeating the full
 # Annotated[...] every time. Purely for readability; identical behaviour.
@@ -116,12 +126,19 @@ def get_user_repository(session: DbSession) -> UserRepository:
     return UserRepository(session)
 
 
+def get_revoked_token_repository(session: DbSession) -> RevokedTokenRepository:
+    return RevokedTokenRepository(session)
+
+
 def get_auth_service(
     repository: Annotated[UserRepository, Depends(get_user_repository)],
+    revoked_tokens: Annotated[
+        RevokedTokenRepository, Depends(get_revoked_token_repository)
+    ],
     session: DbSession,
     settings: Annotated[Settings, Depends(get_settings)],
 ) -> AuthService:
-    return AuthService(repository, session, settings)
+    return AuthService(repository, revoked_tokens, session, settings)
 
 
 AuthServiceDep = Annotated[AuthService, Depends(get_auth_service)]
@@ -165,3 +182,122 @@ async def get_current_user(
 
 #: Use this in route signatures: `user: CurrentUser`.
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+# ---------------------------------------------------------------------------
+# Authorization
+# ---------------------------------------------------------------------------
+
+def require_role(*allowed: UserRole) -> Callable[[User], User]:
+    """Build a dependency that admits only the listed roles.
+
+    A DEPENDENCY FACTORY: it returns a function, and that function is what
+    FastAPI injects. This is how you parameterise a dependency, since
+    Depends() takes a callable and gives you no way to pass arguments to it.
+
+    Used as:
+
+        @router.post("", dependencies=[Depends(require_role(UserRole.ADMIN))])
+
+    or, when the handler also needs the user:
+
+        user: Annotated[User, Depends(require_role(UserRole.ADMIN))]
+
+    WHY A FACTORY AND NOT `if user.role != ...` IN THE HANDLER:
+      * the requirement appears in the SIGNATURE, so it is visible in the
+        OpenAPI schema and in code review, not buried in a function body,
+      * it cannot be forgotten halfway down a handler that returns early,
+      * it runs BEFORE the handler, so an unauthorised caller never reaches
+        the code that loads data.
+
+    ROLES ARE LISTED EXPLICITLY, never compared by ordering. Writing
+    `if user.role >= UserRole.SUPERVISOR` looks tidy and breaks the moment
+    someone inserts a role in the middle of the enum — silently granting or
+    revoking access with no code change at the call site.
+    """
+    allowed_set = frozenset(allowed)
+
+    def dependency(user: CurrentUser) -> User:
+        if user.role not in allowed_set:
+            # Logged with both what they have and what was needed. "Access
+            # denied" with no detail is useless during an incident.
+            logger.warning(
+                "Denied user id=%s role=%s; requires one of %s",
+                user.id,
+                user.role.value,
+                sorted(r.value for r in allowed_set),
+            )
+            raise PermissionDeniedError(
+                "This action requires one of: "
+                + ", ".join(sorted(r.value for r in allowed_set))
+                + "."
+            )
+        return user
+
+    return dependency
+
+
+# Named aliases so route signatures read as intentions rather than as
+# permission arithmetic. Note each one lists every role that qualifies —
+# there is no implicit "and above".
+CurrentAdmin = Annotated[User, Depends(require_role(UserRole.ADMIN))]
+
+CurrentSupervisor = Annotated[
+    User, Depends(require_role(UserRole.SUPERVISOR, UserRole.ADMIN))
+]
+
+AnyAuthenticatedUser = Annotated[
+    User,
+    Depends(
+        require_role(UserRole.TECHNICIAN, UserRole.SUPERVISOR, UserRole.ADMIN)
+    ),
+]
+
+
+# ---------------------------------------------------------------------------
+# Rate limiting
+# ---------------------------------------------------------------------------
+
+#: Five attempts per minute per client address.
+#:
+#: Deliberately generous enough that a real person fumbling their password is
+#: never blocked, and tight enough that online brute force is hopeless. The
+#: attacker's realistic move against a rate limit is to go offline with a
+#: stolen hash instead — which is what the bcrypt cost factor is for. The two
+#: controls cover different halves of the same problem.
+_login_limiter = SlidingWindowRateLimiter(max_requests=5, window_seconds=60.0)
+
+
+def get_login_limiter() -> SlidingWindowRateLimiter:
+    """Exposed as a dependency so tests can reset it between cases."""
+    return _login_limiter
+
+
+def rate_limit_login(
+    request: Request,
+    limiter: Annotated[SlidingWindowRateLimiter, Depends(get_login_limiter)],
+) -> None:
+    """Throttle login attempts by client address.
+
+    KEYED ON IP, WHICH IS AN IMPERFECT CHOICE and worth naming:
+      * everyone behind one corporate NAT shares a key, so a busy office can
+        throttle itself,
+      * an attacker with a botnet has as many keys as they have hosts.
+
+    Keying on the submitted EMAIL instead has the opposite failure: an
+    attacker can lock a specific victim out of their own account by
+    deliberately failing their login — a denial-of-service disguised as a
+    security control. Real systems key on both, with different limits.
+
+    `request.client.host` is the socket peer. Behind a reverse proxy that is
+    the PROXY's address, and every user shares one key. Trusting
+    X-Forwarded-For instead is worse — a client can set that header to
+    anything — so it is only safe once your proxy is configured to overwrite
+    it. Fixed properly in the deployment phase; noted here so it is a known
+    limitation rather than a surprise.
+    """
+    client = request.client.host if request.client else "unknown"
+
+    if not limiter.check(f"login:{client}"):
+        logger.warning("Rate limit exceeded for login from %s", client)
+        raise RateLimitedError()
