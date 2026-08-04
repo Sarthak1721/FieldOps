@@ -130,6 +130,43 @@ class Settings(BaseSettings):
     # because 250ms per user fixture makes a test suite unusable.
     BCRYPT_ROUNDS: int = 12
 
+    # === Retrieval / embeddings =============================================
+    # BAAI/bge-small-en-v1.5 via fastembed: 384 dimensions, ~67MB, ONNX
+    # Runtime. Chosen over sentence-transformers, which pulls ~2GB of PyTorch
+    # to produce the same 384 numbers. Small models are not a compromise for
+    # retrieval — they are the norm.
+    EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
+
+    # MUST match the model. The database column is vector(384) and Postgres
+    # rejects a mismatched insert, so getting this wrong fails loudly at
+    # write time rather than silently degrading search quality.
+    #
+    # Changing the model means changing this number AND re-embedding every
+    # chunk in a migration. Vectors from different models are not comparable
+    # — the numbers are in different spaces, and cosine distance between them
+    # is meaningless rather than merely inaccurate.
+    EMBEDDING_DIMENSIONS: int = 384
+
+    # Target chunk size in CHARACTERS, not tokens. Roughly 4 chars per token,
+    # so ~1000 chars is ~250 tokens — comfortably inside the model's window
+    # and small enough that a retrieved chunk is mostly signal.
+    CHUNK_SIZE: int = 1000
+
+    # Overlap between consecutive chunks. Without it, a sentence split across
+    # a boundary is unfindable: neither half contains the whole idea, so
+    # neither embeds close to a question about it. 15-20% is the usual range.
+    CHUNK_OVERLAP: int = 150
+
+    # Hard ceiling on uploads, in bytes. An unbounded file upload is a
+    # trivial denial of service: the request is cheap to send and expensive
+    # to receive, parse and embed.
+    MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024   # 20 MB
+
+    # Where uploaded PDFs are stored. Local disk here; object storage (S3)
+    # in Phase 8, because container filesystems are ephemeral and several
+    # replicas cannot share one.
+    UPLOAD_DIR: str = "storage/manuals"
+
     # === Derived values =====================================================
     @property
     def is_production(self) -> bool:

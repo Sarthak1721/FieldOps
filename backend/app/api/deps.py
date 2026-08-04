@@ -29,12 +29,15 @@ from app.db.session import get_db
 from app.models.user import User, UserRole
 from app.repositories.asset import AssetRepository
 from app.repositories.inspection import InspectionRepository
+from app.repositories.manual import ManualRepository
 from app.repositories.token import RevokedTokenRepository
 from app.repositories.user import UserRepository
 from app.schemas.sorting import AssetSortField, SortOrder
 from app.services.asset import AssetService
 from app.services.auth import AuthService
+from app.services.embedding import get_embedding_model
 from app.services.inspection import InspectionService
+from app.services.manual import ManualService
 
 logger = logging.getLogger(__name__)
 
@@ -89,6 +92,34 @@ def get_inspection_service(
 InspectionServiceDep = Annotated[
     InspectionService, Depends(get_inspection_service)
 ]
+
+#: Routes occasionally need settings directly (upload size limits).
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+def get_manual_repository(session: DbSession) -> ManualRepository:
+    return ManualRepository(session)
+
+
+def get_manual_service(
+    repository: Annotated[ManualRepository, Depends(get_manual_repository)],
+    assets: Annotated[AssetRepository, Depends(get_asset_repository)],
+    session: DbSession,
+    settings: SettingsDep,
+) -> ManualService:
+    """The embedding model is fetched via its own lru_cache, not injected.
+
+    It is a PROCESS-level singleton holding ~100MB of loaded weights, not a
+    per-request object — so it does not belong in the request-scoped
+    dependency graph. Tests override the model on the service instance
+    directly, which is simpler than threading a fake through FastAPI.
+    """
+    return ManualService(
+        repository, assets, get_embedding_model(), session, settings
+    )
+
+
+ManualServiceDep = Annotated[ManualService, Depends(get_manual_service)]
 
 
 class PaginationParams:

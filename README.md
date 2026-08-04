@@ -100,6 +100,7 @@ ruff format .       # format
 - [x] Phase 4A — users, bcrypt, JWT access + refresh tokens
 - [x] Phase 4B — role enforcement, logout/revocation, login rate limiting
 - [x] Phase 5 — inspections, relationships, eager loading, the N+1 problem
-- [ ] Phase 6 — PDF upload, chunking, embeddings, pgvector, RAG
+- [x] Phase 6A — PDF upload, chunking, embeddings, pgvector, semantic search
+- [ ] Phase 6B — LLM answer generation over retrieved passages
 - [ ] Phase 7 — React + Vite + Tailwind frontend
 - [ ] Phase 8 — Docker, GitHub Actions, deployment

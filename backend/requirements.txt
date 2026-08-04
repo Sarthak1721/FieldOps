@@ -30,6 +30,18 @@ PyJWT==2.10.1                # JWT encode/decode. Chosen over python-jose,
                              # tolerate a stale dependency.
 email-validator==2.2.0       # backs pydantic's EmailStr
 
+# --- Phase 6: retrieval ----------------------------------------------------
+pgvector==0.3.6              # SQLAlchemy Vector column type + distance ops
+pypdf==5.1.0                 # PDF text extraction. Pure Python, no system
+                             # dependency, unlike pdfminer/poppler wrappers.
+fastembed==0.8.0             # embeddings via ONNX Runtime. Chosen over
+                             # sentence-transformers, which pulls ~2GB of
+                             # PyTorch to produce the same 384 numbers.
+                             # Model (~67MB) downloads on FIRST USE and is
+                             # cached; the first search after install is slow.
+python-multipart==0.0.20     # multipart/form-data parsing. FastAPI requires
+                             # it for file uploads and errors without it.
+
 alembic==1.14.0              # schema migrations: versioned, reviewable,
                              # reversible changes to the database structure.
                              # Runtime, not dev-only — production deploys run

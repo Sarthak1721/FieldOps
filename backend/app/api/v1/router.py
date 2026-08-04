@@ -7,7 +7,14 @@ application entrypoint — that keeps main.py stable and merge-conflict free.
 
 from fastapi import APIRouter
 
-from app.api.v1.routes import assets, auth, health, info, inspections
+from app.api.v1.routes import (
+    assets,
+    auth,
+    health,
+    info,
+    inspections,
+    manuals,
+)
 
 api_router = APIRouter()
 
@@ -23,3 +30,4 @@ api_router.include_router(assets.router)
 # asset router purely for readability; Starlette matches on the full path, so
 # /assets/{asset_id}/inspections cannot be shadowed by /assets/{asset_id}.
 api_router.include_router(inspections.router)
+api_router.include_router(manuals.router)
