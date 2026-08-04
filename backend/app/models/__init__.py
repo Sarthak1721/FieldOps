@@ -19,6 +19,7 @@ from app.models.asset import (
     AssetType,
 )
 from app.models.inspection import Inspection, InspectionResult
+from app.models.manual import Manual, ManualChunk, ManualStatus
 from app.models.token import RevokedToken
 from app.models.user import User, UserRole
 
@@ -32,6 +33,9 @@ __all__ = [
     "AssetType",
     "Inspection",
     "InspectionResult",
+    "Manual",
+    "ManualChunk",
+    "ManualStatus",
     "RevokedToken",
     "User",
     "UserRole",
