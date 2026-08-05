@@ -186,10 +186,26 @@ class Settings(BaseSettings):
     # --- Google Gemini (AI Studio) ---
     GEMINI_API_KEY: SecretStr | None = None
 
-    # Flash, not Pro. Google's free tier covers Flash and Flash-Lite only —
-    # Pro moved to paid. Flash allows 10 requests/minute and 250/day, which is
-    # ample here; Flash-Lite allows 15/minute and 1000/day if you need more.
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    # An ALIAS, not a pinned version, and the reasoning is worth stating
+    # because it contradicts this project's usual practice.
+    #
+    # We pin everything else. But a pinned MODEL is not like a pinned
+    # library: providers RETIRE models, and a retired name returns 404 to new
+    # API keys while continuing to work for existing ones. That is exactly
+    # what happened to gemini-2.5-flash, which this file used to name — the
+    # default worked for anyone who had used it before and 404'd for every
+    # new developer. A pinned library version never stops existing; a pinned
+    # model does.
+    #
+    # So the default is an alias that cannot rot. For PRODUCTION, pin a
+    # specific version: at temperature 0 you want a fixed model, or answers
+    # drift under you when the alias moves. That is a deliberate choice made
+    # per deployment, with a calendar reminder to revisit it — not a default.
+    #
+    # Flash, not Pro: Google's free tier covers Flash and Flash-Lite only.
+    # models.list() is NOT authoritative about usability — a retired model
+    # still appears there and still 404s on use.
+    GEMINI_MODEL: str = "gemini-flash-latest"
 
     # Hard ceiling on the ANSWER, not the prompt. Bounds cost per request and
     # stops a pathological generation running for minutes.

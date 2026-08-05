@@ -147,6 +147,11 @@ def get_llm_client() -> LLMClient:
         raise ServiceUnavailableError(
             "The answer service is not configured on this deployment."
         )
+    # LLMUnavailableError now subclasses ServiceUnavailableError, so this
+    # would reach the 503 handler regardless. Kept because it is the explicit
+    # statement of intent at the construction boundary — and because the
+    # CALL-time path has no such statement and relied on that inheritance
+    # alone, which is exactly the bug that made runtime failures 500s.
     try:
         return _cached_llm_client()
     except LLMUnavailableError as exc:

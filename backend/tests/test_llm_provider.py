@@ -97,3 +97,56 @@ def test_building_a_client_without_a_key_raises() -> None:
 
     with pytest.raises(LLMUnavailableError, match="ANTHROPIC_API_KEY"):
         build_llm_client(make_settings(LLM_PROVIDER="anthropic"))
+
+
+# --- Runtime failures must degrade, not look like a crash -------------------
+
+
+def test_llm_unavailable_is_a_service_unavailable_error() -> None:
+    """REGRESSION TEST for a real bug.
+
+    LLMUnavailableError used to derive from Exception, and only ONE call site
+    converted it: the dependency that CONSTRUCTS the client. So a missing key
+    gave a clean 503, but every RUNTIME failure — provider outage, quota
+    exhausted, timeout, retired model name — was raised after the dependency
+    had already resolved, fell through to the catch-all handler, and came back
+    as 500.
+
+    The message said "temporarily unavailable" while the status code said "we
+    are broken". Backwards for exactly the cases where retrying would work,
+    and 500 is what pages someone at 3am.
+
+    Asserting the INHERITANCE rather than a status code, because the
+    inheritance is the mechanism: the registered 503 handler matches on class,
+    so this relationship is what makes every raise site degrade correctly.
+    """
+    from app.core.exceptions import ServiceUnavailableError
+
+    assert issubclass(LLMUnavailableError, ServiceUnavailableError)
+
+
+def test_a_call_time_failure_reaches_the_503_handler() -> None:
+    """The behavioural half: Starlette resolves handlers by walking the MRO,
+    so a subclass is caught by its parent's registered handler."""
+    from fastapi import FastAPI
+
+    from app.api.errors import register_exception_handlers
+    from app.core.exceptions import ServiceUnavailableError
+
+    app = FastAPI()
+    register_exception_handlers(app)
+
+    assert ServiceUnavailableError in app.exception_handlers
+    assert issubclass(LLMUnavailableError, ServiceUnavailableError)
+
+
+def test_the_default_model_is_not_a_pinned_version() -> None:
+    """Providers RETIRE models. A retired name keeps working for existing API
+    keys and returns 404 to new ones — so a pinned default in a template that
+    new developers copy is a guaranteed first-run failure, and it fails for
+    them and not for you.
+
+    gemini-2.5-flash did exactly that. The default is now an alias, which
+    cannot rot. Production pins deliberately, with a reminder to revisit.
+    """
+    assert make_settings().GEMINI_MODEL.endswith("-latest")

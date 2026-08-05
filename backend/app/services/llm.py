@@ -20,6 +20,7 @@ from dataclasses import dataclass
 from typing import Protocol
 
 from app.core.config import Settings
+from app.core.exceptions import ServiceUnavailableError
 
 logger = logging.getLogger(__name__)
 
@@ -50,8 +51,28 @@ class LLMResponse:
         return self.stop_reason == "max_tokens"
 
 
-class LLMUnavailableError(Exception):
-    """The provider could not be reached, or no key is configured."""
+class LLMUnavailableError(ServiceUnavailableError):
+    """The provider could not be reached, or no key is configured.
+
+    SUBCLASSES ServiceUnavailableError, and that inheritance is the whole
+    fix for a real bug.
+
+    Previously this derived from Exception, and only ONE call site converted
+    it: the dependency that CONSTRUCTS the client. So a missing key produced
+    a clean 503, but a provider outage, a quota exhaustion, a timeout or a
+    retired model name — every runtime failure — was raised AFTER the
+    dependency had already resolved, reached the catch-all handler, and came
+    back as 500.
+
+    The message said "The answer service is temporarily unavailable" while
+    the status code said "we are broken". Precisely backwards for the cases
+    where retrying WOULD work, and 500 is what pages an engineer at 3am.
+
+    Deriving from the domain exception means the registered 503 handler
+    catches it wherever it is raised. The layering still holds: services may
+    depend on the core domain vocabulary; it is the reverse that would be
+    wrong.
+    """
 
 
 class LLMClient(Protocol):
