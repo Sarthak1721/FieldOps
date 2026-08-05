@@ -9,7 +9,26 @@
 
 fastapi==0.115.6          # web framework: routing, validation, OpenAPI docs
 uvicorn[standard]==0.34.0 # ASGI server that actually runs the app
-pydantic==2.10.4          # data validation + serialization engine
+pydantic==2.12.5          # data validation + serialization engine.
+                          #
+                          # Was 2.10.4. Raised because google-genai 2.16.0
+                          # requires >=2.12.5 and there is no resolution with
+                          # the old pin — pip fails outright rather than
+                          # silently picking something.
+                          #
+                          # pydantic is the most load-bearing dependency here:
+                          # every schema, Settings and its cross-field
+                          # validators, EmailStr, model_dump(exclude_unset),
+                          # and extra="forbid" all sit on it. A two-minor jump
+                          # was VERIFIED in a clean environment before being
+                          # accepted, not assumed safe: full suite green, no
+                          # behaviour changes in any of the above.
+                          #
+                          # The alternative was pinning google-genai==2.8.0,
+                          # the newest release still allowing pydantic 2.9-2.11.
+                          # Rejected: staying two years behind on an SDK to
+                          # avoid a verified-safe upgrade trades a small known
+                          # risk for a growing unknown one.
 pydantic-settings==2.7.0  # reads/validates environment variables into a class
 
 # --- Phase 2: database -----------------------------------------------------
@@ -39,6 +58,13 @@ fastembed==0.8.0             # embeddings via ONNX Runtime. Chosen over
                              # PyTorch to produce the same 384 numbers.
                              # Model (~67MB) downloads on FIRST USE and is
                              # cached; the first search after install is slow.
+# LLM providers. BOTH are confined to app/services/llm.py behind the
+# LLMClient Protocol — adding the second one touched that file and config,
+# and nothing else. Only the one named by LLM_PROVIDER is ever imported.
+anthropic==0.120.2           # Claude
+google-genai==2.16.0         # Gemini via Google AI Studio. The free tier
+                             # covers Flash and Flash-Lite (Pro is paid) at
+                             # 10 req/min and 250/day — ample for this.
 python-multipart==0.0.20     # multipart/form-data parsing. FastAPI requires
                              # it for file uploads and errors without it.
 

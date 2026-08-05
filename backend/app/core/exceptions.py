@@ -95,6 +95,21 @@ class PermissionDeniedError(FieldOpsError):
         super().__init__(message)
 
 
+class ServiceUnavailableError(FieldOpsError):
+    """A dependency this feature needs is absent or unreachable. Maps to 503.
+
+    503, not 500. 500 says "we are broken"; 503 says "this is temporarily
+    unavailable, and retrying may work" — which is what a missing optional
+    integration or a provider outage actually is. Clients back off on 503 and
+    page someone on 500.
+    """
+
+    def __init__(
+        self, message: str = "This service is temporarily unavailable."
+    ) -> None:
+        super().__init__(message)
+
+
 class RateLimitedError(FieldOpsError):
     """Too many requests from this caller. Maps to 429.
 

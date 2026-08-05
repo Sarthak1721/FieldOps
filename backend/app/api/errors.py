@@ -24,6 +24,7 @@ from app.core.exceptions import (
     NotFoundError,
     PermissionDeniedError,
     RateLimitedError,
+    ServiceUnavailableError,
 )
 
 logger = logging.getLogger(__name__)
@@ -102,6 +103,16 @@ async def permission_denied_handler(
     return JSONResponse(
         status_code=status.HTTP_403_FORBIDDEN,
         content=_error_body("permission_denied", exc.message),
+    )
+
+
+async def service_unavailable_handler(
+    request: Request, exc: ServiceUnavailableError
+) -> JSONResponse:
+    """503 SERVICE UNAVAILABLE."""
+    return JSONResponse(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        content=_error_body("service_unavailable", exc.message),
     )
 
 
@@ -200,6 +211,9 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(AuthenticationError, authentication_handler)
     app.add_exception_handler(PermissionDeniedError, permission_denied_handler)
     app.add_exception_handler(RateLimitedError, rate_limited_handler)
+    app.add_exception_handler(
+        ServiceUnavailableError, service_unavailable_handler
+    )
     app.add_exception_handler(NotFoundError, not_found_handler)
     app.add_exception_handler(ConflictError, conflict_handler)
     app.add_exception_handler(BusinessRuleError, business_rule_handler)
