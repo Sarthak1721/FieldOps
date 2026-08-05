@@ -101,6 +101,6 @@ ruff format .       # format
 - [x] Phase 4B — role enforcement, logout/revocation, login rate limiting
 - [x] Phase 5 — inspections, relationships, eager loading, the N+1 problem
 - [x] Phase 6A — PDF upload, chunking, embeddings, pgvector, semantic search
-- [ ] Phase 6B — LLM answer generation over retrieved passages
+- [x] Phase 6B — grounded LLM answers with citations (Anthropic)
 - [ ] Phase 7 — React + Vite + Tailwind frontend
 - [ ] Phase 8 — Docker, GitHub Actions, deployment

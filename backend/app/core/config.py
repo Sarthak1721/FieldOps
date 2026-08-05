@@ -167,6 +167,78 @@ class Settings(BaseSettings):
     # replicas cannot share one.
     UPLOAD_DIR: str = "storage/manuals"
 
+    # === LLM ================================================================
+    # WHICH PROVIDER, chosen by configuration rather than by code.
+    #
+    # "none" is the default and is not a placeholder: the application must run
+    # with no LLM at all, and /ask degrades to 503 while everything else works
+    # normally. A missing optional integration is a degraded feature, never a
+    # dead process.
+    #
+    # A Literal, so a typo like "gemeni" fails at startup with a clear message
+    # rather than at the first question with a confusing one.
+    LLM_PROVIDER: Literal["none", "anthropic", "gemini"] = "none"
+
+    # --- Anthropic ---
+    ANTHROPIC_API_KEY: SecretStr | None = None
+    ANTHROPIC_MODEL: str = "claude-sonnet-5"
+
+    # --- Google Gemini (AI Studio) ---
+    GEMINI_API_KEY: SecretStr | None = None
+
+    # Flash, not Pro. Google's free tier covers Flash and Flash-Lite only —
+    # Pro moved to paid. Flash allows 10 requests/minute and 250/day, which is
+    # ample here; Flash-Lite allows 15/minute and 1000/day if you need more.
+    GEMINI_MODEL: str = "gemini-2.5-flash"
+
+    # Hard ceiling on the ANSWER, not the prompt. Bounds cost per request and
+    # stops a pathological generation running for minutes.
+    LLM_MAX_TOKENS: int = 1024
+
+    # 0.0 = as deterministic as the model gets.
+    #
+    # For a grounded question-answering system this is the right end of the
+    # dial. Temperature adds variation, and variation in a maintenance answer
+    # is not creativity — it is two technicians getting different instructions
+    # from the same manual.
+    LLM_TEMPERATURE: float = 0.0
+
+    # Seconds. An LLM call is the slowest thing this application does, and
+    # without a timeout a hung provider holds a request — and a database
+    # connection from the pool — indefinitely.
+    LLM_TIMEOUT_SECONDS: float = 30.0
+
+    # How many retrieved chunks go into the prompt.
+    #
+    # More context is NOT better. Every chunk is tokens you pay for, and
+    # irrelevant chunks measurably degrade answer quality — the model has to
+    # work out what to ignore. Retrieval quality beats retrieval quantity.
+    RAG_CONTEXT_CHUNKS: int = 5
+
+    @property
+    def llm_enabled(self) -> bool:
+        """Is a provider selected AND does it have a key?
+
+        Both halves matter. Setting LLM_PROVIDER without a key, or a key
+        without a provider, is a half-finished configuration — and returning
+        503 is far better than constructing a client that fails on its first
+        real request.
+        """
+        if self.LLM_PROVIDER == "anthropic":
+            return self.ANTHROPIC_API_KEY is not None
+        if self.LLM_PROVIDER == "gemini":
+            return self.GEMINI_API_KEY is not None
+        return False
+
+    @property
+    def llm_model(self) -> str:
+        """The model name for the selected provider."""
+        if self.LLM_PROVIDER == "anthropic":
+            return self.ANTHROPIC_MODEL
+        if self.LLM_PROVIDER == "gemini":
+            return self.GEMINI_MODEL
+        return "none"
+
     # === Derived values =====================================================
     @property
     def is_production(self) -> bool:

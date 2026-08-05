@@ -8,6 +8,7 @@ application entrypoint — that keeps main.py stable and merge-conflict free.
 from fastapi import APIRouter
 
 from app.api.v1.routes import (
+    ask,
     assets,
     auth,
     health,
@@ -31,3 +32,4 @@ api_router.include_router(assets.router)
 # /assets/{asset_id}/inspections cannot be shadowed by /assets/{asset_id}.
 api_router.include_router(inspections.router)
 api_router.include_router(manuals.router)
+api_router.include_router(ask.router)

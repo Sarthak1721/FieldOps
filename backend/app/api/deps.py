@@ -12,6 +12,7 @@ an abstraction (a Depends marker), not on a constructor call.
 
 import logging
 from collections.abc import Callable
+from functools import lru_cache
 from typing import Annotated
 
 from fastapi import Depends, Query, Request
@@ -23,6 +24,7 @@ from app.core.exceptions import (
     AuthenticationError,
     PermissionDeniedError,
     RateLimitedError,
+    ServiceUnavailableError,
 )
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.db.session import get_db
@@ -37,7 +39,9 @@ from app.services.asset import AssetService
 from app.services.auth import AuthService
 from app.services.embedding import get_embedding_model
 from app.services.inspection import InspectionService
+from app.services.llm import LLMClient, LLMUnavailableError, build_llm_client
 from app.services.manual import ManualService
+from app.services.rag import RAGService
 
 logger = logging.getLogger(__name__)
 
@@ -120,6 +124,44 @@ def get_manual_service(
 
 
 ManualServiceDep = Annotated[ManualService, Depends(get_manual_service)]
+
+
+@lru_cache
+def _cached_llm_client() -> LLMClient:
+    """One client per process, whichever provider is configured.
+
+    It holds an HTTP connection pool, so building one per request would open
+    a new pool on every question."""
+    return build_llm_client(get_settings())
+
+
+def get_llm_client() -> LLMClient:
+    """Resolve the LLM client, or 503.
+
+    NOT constructed at import time. The application must start, and every
+    non-LLM endpoint must work, with no API key configured — a missing
+    optional integration is a degraded feature, never a dead process.
+    """
+    settings = get_settings()
+    if not settings.llm_enabled:
+        raise ServiceUnavailableError(
+            "The answer service is not configured on this deployment."
+        )
+    try:
+        return _cached_llm_client()
+    except LLMUnavailableError as exc:
+        raise ServiceUnavailableError(str(exc)) from exc
+
+
+def get_rag_service(
+    manuals: ManualServiceDep,
+    llm: Annotated[LLMClient, Depends(get_llm_client)],
+    settings: SettingsDep,
+) -> RAGService:
+    return RAGService(manuals, llm, settings)
+
+
+RAGServiceDep = Annotated[RAGService, Depends(get_rag_service)]
 
 
 class PaginationParams:
