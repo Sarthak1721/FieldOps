@@ -1,0 +1,32 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "jsx": "react-jsx",
+    // SPECIFYING `types` REPLACES the default auto-inclusion of every
+    // @types package — it does not add to it. So "vite/client" must be
+    // listed explicitly, and it is what declares ImportMeta.env. Omitting it
+    // makes import.meta.env a type error even though it works at runtime.
+    "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"],
+
+    // STRICT, and the four below are what "strict" does not cover.
+    "strict": true,
+    // Indexing an array can return undefined. Without this, arr[0].name
+    // typechecks and crashes at runtime on an empty array.
+    "noUncheckedIndexedAccess": true,
+    // An unused import or variable is usually a leftover from a refactor.
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    // A switch that falls through is almost always a missing break.
+    "noFallthroughCasesInSwitch": true,
+
+    "skipLibCheck": true,
+    "esModuleInterop": true,
+    "resolveJsonModule": true,
+    "isolatedModules": true,
+    "noEmit": true
+  },
+  "include": ["src", "tests", "vite.config.ts"]
+}
