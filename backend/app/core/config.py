@@ -167,6 +167,21 @@ class Settings(BaseSettings):
     # replicas cannot share one.
     UPLOAD_DIR: str = "storage/manuals"
 
+    # === CORS ===============================================================
+    # Which browser origins may call this API.
+    #
+    # THIS IS A BROWSER-ONLY CONTROL and worth being precise about, because
+    # it is widely misunderstood. CORS does not protect the API — curl, a
+    # script and a mobile app all ignore it entirely, which is exactly why
+    # 245 backend tests passed without it. It exists to stop a page on
+    # evil.com reading responses from THIS origin using a visitor's
+    # credentials.
+    #
+    # An EXPLICIT LIST, never "*". A wildcard cannot be combined with
+    # credentials, and even without them it lets any site on the internet
+    # read every response this API returns.
+    CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
     # === LLM ================================================================
     # WHICH PROVIDER, chosen by configuration rather than by code.
     #

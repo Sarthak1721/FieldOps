@@ -29,6 +29,7 @@ import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.errors import register_exception_handlers
 from app.api.v1.router import api_router
@@ -93,6 +94,30 @@ def create_app() -> FastAPI:
         docs_url=settings.docs_url,       # None in production
         redoc_url=None,                   # one docs UI is enough
         lifespan=lifespan,
+    )
+
+    # CORS must be added BEFORE the routers.
+    #
+    # Middleware wraps the app from the outside in, and the preflight OPTIONS
+    # request has to be intercepted before routing. Without this middleware
+    # nothing handles OPTIONS at all, so FastAPI's router rejects it with 405
+    # — the route only allows POST — and the browser blocks the real request
+    # having never sent it. The console then reports a missing
+    # Access-Control-Allow-Origin header, which is true but describes the
+    # symptom rather than the cause.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.CORS_ORIGINS,
+        # We send Authorization headers, not cookies, so this is not strictly
+        # required today. It is set because it will be the moment anything
+        # uses a cookie, and because it is the flag that makes allow_origins
+        # legally unable to be "*" — a guard rail worth having on.
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "PATCH", "DELETE", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
+        # How long a browser may cache the preflight. Without it every
+        # non-simple request costs TWO round trips instead of one.
+        max_age=600,
     )
 
     # Translate domain exceptions into HTTP responses. Registered BEFORE the
