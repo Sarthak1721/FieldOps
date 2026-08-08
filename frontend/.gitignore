@@ -4,3 +4,8 @@ dist/
 .env.local
 *.local
 coverage/
+
+# `tsc -b` writes an incremental build cache. It appeared the moment
+# `npm run build` joined the standing checks, which is exactly when a build
+# artifact starts getting swept into someone's `git add -A`.
+*.tsbuildinfo
