@@ -1,7 +1,8 @@
 import { useState, type FormEvent } from 'react'
-import { Navigate, useLocation, useNavigate } from 'react-router-dom'
+import { Navigate, useLocation, useNavigate } from 'react-router'
 
 import { ApiError } from '../../lib/apiClient'
+import { safeRedirectPath } from '../../lib/redirect'
 import { useAuth } from './AuthContext'
 
 interface LocationState {
@@ -20,8 +21,13 @@ export default function LoginPage() {
 
   // Already signed in? Do not show a login form. Sending them back to where
   // the guard intercepted them makes a deep link survive a login.
+  //
+  // The destination goes through safeRedirectPath, not straight into
+  // <Navigate>. See lib/redirect.ts — the short version is that "a redirect
+  // target we control today" is a property that expires the moment someone
+  // adds ?next=, and the check belongs where the value is used.
   if (!isLoading && user) {
-    const from = (location.state as LocationState | null)?.from?.pathname ?? '/'
+    const from = safeRedirectPath((location.state as LocationState | null)?.from?.pathname)
     return <Navigate to={from} replace />
   }
 
@@ -32,7 +38,7 @@ export default function LoginPage() {
 
     try {
       await login(email, password)
-      const from = (location.state as LocationState | null)?.from?.pathname ?? '/'
+      const from = safeRedirectPath((location.state as LocationState | null)?.from?.pathname)
       navigate(from, { replace: true })
     } catch (err) {
       // ONE MESSAGE FOR EVERY FAILURE, mirroring the backend.
