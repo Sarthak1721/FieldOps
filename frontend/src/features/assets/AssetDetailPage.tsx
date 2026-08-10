@@ -15,6 +15,7 @@ import { CriticalityBadge, ResultBadge, StatusBadge } from '../../components/Bad
 import { EmptyState, ErrorState, Spinner } from '../../components/Feedback'
 import { InspectionForm } from '../inspections/InspectionForm'
 import { useInspections } from '../inspections/queries'
+import { ManualsPanel } from '../manuals/ManualsPanel'
 import { useAuth } from '../auth/AuthContext'
 import { useChangeAssetStatus, useDeleteAsset, useAsset } from './queries'
 import { ASSET_STATUSES, humanise, type AssetStatus } from './types'
@@ -80,6 +81,19 @@ export default function AssetDetailPage() {
             <StatusBadge value={record.status} />
             <CriticalityBadge value={record.criticality} />
           </div>
+        </div>
+
+        <div className="flex gap-2">
+          {/* Carries the asset through to the Ask page as a URL parameter.
+              Restricting the corpus is not a performance nicety — a narrower
+              set of manuals retrieves better passages, and better passages
+              are what make the answer correct rather than merely fluent. */}
+          <Link
+            to={`/ask?asset=${record.id}`}
+            className="rounded border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
+          >
+            Ask about this asset
+          </Link>
         </div>
 
         {canEdit && (
@@ -198,6 +212,8 @@ export default function AssetDetailPage() {
           )}
         </div>
       </section>
+
+      <ManualsPanel assetId={record.id} canUpload={canEdit} />
     </div>
   )
 }

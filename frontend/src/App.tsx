@@ -3,6 +3,7 @@ import { Navigate, Route, Routes } from 'react-router'
 import LoginPage from './features/auth/LoginPage'
 import { AppLayout } from './components/AppLayout'
 import { ProtectedRoute, RoleRoute } from './routes/ProtectedRoute'
+import AskPage from './features/ask/AskPage'
 import AssetDetailPage from './features/assets/AssetDetailPage'
 import AssetFormPage from './features/assets/AssetFormPage'
 import AssetListPage from './features/assets/AssetListPage'
@@ -38,21 +39,12 @@ export default function App() {
           </Route>
 
           <Route path="/assets/:assetId" element={<AssetDetailPage />} />
-          <Route path="/ask" element={<Placeholder title="Ask" />} />
+          <Route path="/ask" element={<AskPage />} />
         </Route>
       </Route>
 
       {/* Unknown paths go home rather than showing a blank screen. */}
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
-  )
-}
-
-function Placeholder({ title }: { title: string }) {
-  return (
-    <div>
-      <h1 className="text-xl font-semibold text-slate-900">{title}</h1>
-      <p className="mt-2 text-sm text-slate-600">Built in Phase 7C.</p>
-    </div>
   )
 }
