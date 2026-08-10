@@ -3,9 +3,10 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.asset import Asset
 from app.models.manual import Manual, ManualChunk, ManualStatus
 
 
@@ -77,6 +78,35 @@ class ManualRepository:
         )
         return result.scalar_one()
 
+    # --- Recovery -----------------------------------------------------------
+
+    async def fail_interrupted(self, message: str) -> int:
+        """Mark every manual stuck in PROCESSING as FAILED. Returns the count.
+
+        A manual reaches PROCESSING and stays there if the process dies
+        mid-ingestion — a crash, a `docker compose down`, a redeploy.
+        BackgroundTasks has no durability and no retry, so nothing ever moves
+        it on: it sits there forever, the uploader assumes it worked, and
+        every question it should have answered comes back "not in the
+        manuals" with no way to connect the two.
+
+        A bulk UPDATE rather than fetch-then-loop. There is no per-row
+        decision to make — every PROCESSING row at startup is interrupted by
+        definition, because nothing else can be running yet.
+
+        FAILED rather than back to PENDING, deliberately. Re-queueing would
+        retry work that may have died BECAUSE of the file — a malformed PDF
+        that crashes the parser would then crash it on every boot, forever.
+        Failing visibly puts a human in the loop, and re-uploading is one
+        click.
+        """
+        result = await self._session.execute(
+            update(Manual)
+            .where(Manual.status == ManualStatus.PROCESSING)
+            .values(status=ManualStatus.FAILED, error_message=message)
+        )
+        return result.rowcount or 0
+
     # --- The search ---------------------------------------------------------
 
     async def search(
@@ -119,10 +149,24 @@ class ManualRepository:
                 distance.label("distance"),
             )
             .join(Manual, Manual.id == ManualChunk.manual_id)
+            # THE SECOND JOIN EXISTS BECAUSE OF A REAL BUG.
+            #
+            # Asset deletion is SOFT — the row survives with deleted_at set —
+            # and the foreign key here is ondelete="RESTRICT", so nothing ever
+            # removes a deleted asset's manuals. Without this predicate they
+            # stayed indexed and searchable: /ask would ground an answer in
+            # documentation for equipment removed from the register, and cite
+            # a manual belonging to an asset the user can no longer open.
+            #
+            # It never showed up in use because reaching it needs two features
+            # exercised together — delete an asset, THEN ask a question — and
+            # nothing tested this query at all until now.
+            .join(Asset, Asset.id == ManualChunk.asset_id)
             # Only search what finished processing. A manual mid-ingestion has
             # some chunks written and some not; including it would return
             # partial results that silently change between requests.
             .where(Manual.status == ManualStatus.READY)
+            .where(Asset.deleted_at.is_(None))
         )
 
         if asset_id is not None:
