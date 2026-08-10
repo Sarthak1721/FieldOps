@@ -1,0 +1,222 @@
+# ---------------------------------------------------------------------------
+# CI — the point of which is that nobody has to remember.
+#
+# This project has now found FOUR checks that looked like coverage from the
+# outside and were not:
+#
+#   * `npm run build` was in no task list, so a stylesheet shipped uncompiled
+#     and the app could not start while 24 tests reported green
+#   * `npm run lint` had no config file and had never once executed
+#   * commit-subject distinctness was "verified" every round by someone
+#     happening to look, until the round they did not
+#   * the browser checks slid three phases behind the code they cover
+#
+# Every one of them was a real gate in intention and a decoration in practice.
+# The difference between the two is not diligence — it is whether a machine
+# runs it on a schedule you do not control.
+#
+# The last of the four is still not automated. Browser verification needs a
+# human or Playwright, and pretending otherwise with a job that always passes
+# would be worse than leaving it visible in the task list.
+# ---------------------------------------------------------------------------
+
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Cancel superseded runs. Without this, pushing three times in a minute queues
+# three full matrices and the useful one is last.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+
+    services:
+      # The SAME image as docker-compose.yml. Not "some Postgres" — pgvector
+      # is a compiled extension, and a migration that creates an index with
+      # vector_cosine_ops fails on stock postgres:16 with an error that reads
+      # like a syntax problem.
+      db:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: fieldops
+          POSTGRES_PASSWORD: fieldops_ci_password
+          POSTGRES_DB: fieldops
+        ports:
+          - 5433:5432
+        # Postgres accepts TCP connections seconds BEFORE it can answer
+        # queries, so "the port is open" is not readiness. Without this the
+        # first migration races the server and fails perhaps one run in five —
+        # the worst failure rate, because it reads as flakiness rather than
+        # as a bug.
+        options: >-
+          --health-cmd "pg_isready -U fieldops -d fieldops"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          # Must match `target-version = "py310"` in pyproject.toml. Ruff uses
+          # that to decide which modernisations are safe to suggest; claiming
+          # one version while running another means it can propose syntax that
+          # crashes at runtime.
+          python-version: '3.10'
+          cache: pip
+
+      - name: Install
+        working-directory: backend
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Lint
+        working-directory: backend
+        run: ruff check .
+
+      - name: Migrate
+        working-directory: backend
+        env:
+          POSTGRES_PASSWORD: fieldops_ci_password
+        run: alembic upgrade head
+
+      - name: Check for un-generated migrations
+        working-directory: backend
+        env:
+          POSTGRES_PASSWORD: fieldops_ci_password
+        # A MODEL CHANGE WITHOUT A MIGRATION passes every test — the test
+        # database is built from the models on some setups, and from
+        # migrations on others, and the two silently diverge until a deploy
+        # hits a column that does not exist. `--autogenerate` writing a
+        # non-empty migration here means someone edited a model and forgot.
+        run: |
+          alembic revision --autogenerate -m "ci drift check" --rev-id ci_drift
+          if grep -qE "op\.(add|drop|alter|create)" alembic/versions/ci_drift_*.py; then
+            echo "::error::Models have drifted from migrations. Generate one."
+            cat alembic/versions/ci_drift_*.py
+            exit 1
+          fi
+          rm -f alembic/versions/ci_drift_*.py
+
+      - name: Test
+        working-directory: backend
+        env:
+          POSTGRES_PASSWORD: fieldops_ci_password
+        # The FULL suite, including integration and slow. The fast subset is
+        # for the inner loop; CI is where the ones that open sockets and talk
+        # to Postgres have to run, because that is the only place they
+        # reliably do.
+        run: pytest
+
+  frontend:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          # React Router 7 requires node >= 20; vitest 3 wants >= 18.
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      # `npm ci`, never `npm install`. ci installs EXACTLY the lockfile and
+      # fails if package.json disagrees with it; install is free to resolve
+      # something new, which is how a green CI run tests a dependency tree
+      # that no developer has.
+      - name: Install
+        working-directory: frontend
+        run: npm ci
+
+      - name: Typecheck
+        working-directory: frontend
+        # Two invocations: app code without test globals, then tests with
+        # them. The split exists because `types` is program-wide, so listing
+        # vitest/globals once made `describe` an ambient global inside
+        # components — compiles clean, throws in a browser.
+        run: npm run typecheck
+
+      - name: Lint
+        working-directory: frontend
+        # --max-warnings 0 turns exhaustive-deps warnings into failures HERE
+        # while leaving them warnings in an editor. A warning nobody is forced
+        # to read is a warning that accumulates until the output is noise.
+        run: npm run lint -- --max-warnings 0
+
+      - name: Test
+        working-directory: frontend
+        run: npm run test
+
+      # THE STEP WHOSE ABSENCE COST A ROUND. The dev server compiles on
+      # demand, so a broken stylesheet import only surfaces when a page is
+      # actually loaded — and no test loads one. The build walks the entire
+      # module graph including assets that are not JavaScript.
+      - name: Build
+        working-directory: frontend
+        run: npm run build
+
+  hygiene:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # Subject-distinctness needs history, and actions/checkout defaults
+          # to a depth of 1.
+          fetch-depth: 0
+
+      - name: Commit subjects are distinct
+        # Caught nothing for 34 commits and then caught one, which is exactly
+        # the value of a cheap check. Two commits sharing a subject makes
+        # `git log --oneline` ambiguous at precisely the moment this project's
+        # convention is "revert the implicated commit".
+        run: |
+          dupes=$(git log --format=%s | sort | uniq -d)
+          if [ -n "$dupes" ]; then
+            echo "::error::Duplicate commit subjects:"
+            echo "$dupes"
+            exit 1
+          fi
+
+      - name: No secrets in tracked files
+        # ASSERTS THAT NO MATCHING LINE CARRIES A VALUE, not that the pattern
+        # is absent. .env.example documents every variable by name, so
+        # "grep finds nothing" is unachievable and "grep finds exactly N
+        # lines" breaks the moment a variable is added. The invariant that
+        # actually holds is: an identifier may appear, a value may not.
+        run: |
+          matches=$(git ls-files -z \
+            | xargs -0 grep -nE '(GEMINI_API_KEY|ANTHROPIC_API_KEY|JWT_SECRET_KEY|POSTGRES_PASSWORD)[[:space:]]*[=:][[:space:]]*[^[:space:]"'"'"'{}$]' \
+            || true)
+          # Anything assigning a literal is a finding, EXCEPT the known dev
+          # placeholders that are meant to be committed and are useless.
+          real=$(echo "$matches" | grep -vE 'dev-only-insecure-change-me|fieldops_dev_password|fieldops_ci_password|sk-ant-\.\.\.' | grep -v '^$' || true)
+          if [ -n "$real" ]; then
+            echo "::error::A secret-shaped value is committed:"
+            echo "$real"
+            exit 1
+          fi
+          echo "No committed secrets."
+
+      - name: No build artifacts tracked
+        # dist/, node_modules/ and *.tsbuildinfo have each tried to get in.
+        # .gitignore stops them; this proves .gitignore is still doing so
+        # after someone adds a `git add -f` or edits the ignore file.
+        run: |
+          bad=$(git ls-files | grep -E '(^|/)(dist|node_modules)/|\.tsbuildinfo$|(^|/)\.env$' || true)
+          if [ -n "$bad" ]; then
+            echo "::error::Tracked files that should be ignored:"
+            echo "$bad"
+            exit 1
+          fi
+          echo "No tracked build artifacts."
