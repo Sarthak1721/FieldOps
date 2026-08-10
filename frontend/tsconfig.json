@@ -5,11 +5,21 @@
     "module": "ESNext",
     "moduleResolution": "bundler",
     "jsx": "react-jsx",
-    // SPECIFYING `types` REPLACES the default auto-inclusion of every
-    // @types package — it does not add to it. So "vite/client" must be
-    // listed explicitly, and it is what declares ImportMeta.env. Omitting it
-    // makes import.meta.env a type error even though it works at runtime.
-    "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"],
+
+    // APPLICATION TYPES ONLY. `vitest/globals` and `@testing-library/jest-dom`
+    // used to be listed here, and `types` is a program-wide option while
+    // `include` covered both src and tests — so `describe`, `it`, `expect` and
+    // `vi` were ambient globals inside COMPONENT code.
+    //
+    // A probe settled it rather than an assumption: `export const x = typeof
+    // describe` in src/ typechecked clean. That means a component could call
+    // `expect(...)` with no import, compile, ship, and throw "expect is not
+    // defined" in a user's browser — a hole that only ever fires in
+    // production, which is the worst kind to leave open.
+    //
+    // Test globals now live in tsconfig.test.json, which is the only config
+    // that includes tests/.
+    "types": ["vite/client"],
 
     // STRICT, and the four below are what "strict" does not cover.
     "strict": true,
@@ -28,5 +38,5 @@
     "isolatedModules": true,
     "noEmit": true
   },
-  "include": ["src", "tests", "vite.config.ts"]
+  "include": ["src", "vite.config.ts"]
 }

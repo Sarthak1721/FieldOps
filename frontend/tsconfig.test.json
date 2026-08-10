@@ -1,0 +1,21 @@
+{
+  // Everything the app config says, plus the globals the test runner injects.
+  //
+  // WHY A SECOND CONFIG RATHER THAN PROJECT REFERENCES: references would give
+  // the same separation and also incremental builds, at the cost of
+  // `composite: true`, emitted .tsbuildinfo per project, and a build mode that
+  // interacts awkwardly with noEmit. Two configs and two `tsc` invocations is
+  // less machinery for the same guarantee, and the guarantee is the point.
+  //
+  // `src` is included as well as `tests` — the tests import from it, and
+  // excluding it would make every cross-boundary import unresolvable.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    // REPLACES the parent's list rather than adding to it, which is the same
+    // trap that cost a round in Phase 7A: specifying `types` at all switches
+    // off the automatic inclusion of every @types package. vite/client has to
+    // be repeated or `import.meta.env` becomes an error inside tests.
+    "types": ["vite/client", "vitest/globals", "@testing-library/jest-dom"]
+  },
+  "include": ["src", "tests", "vite.config.ts"]
+}
