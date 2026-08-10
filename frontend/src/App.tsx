@@ -2,11 +2,26 @@ import { Navigate, Route, Routes } from 'react-router'
 
 import LoginPage from './features/auth/LoginPage'
 import { AppLayout } from './components/AppLayout'
-import { ProtectedRoute } from './routes/ProtectedRoute'
+import { ProtectedRoute, RoleRoute } from './routes/ProtectedRoute'
+import AssetDetailPage from './features/assets/AssetDetailPage'
+import AssetFormPage from './features/assets/AssetFormPage'
+import AssetListPage from './features/assets/AssetListPage'
 
 /**
- * Route table. Phase 7B fills in the real screens; for now the protected
- * area proves the auth flow end to end.
+ * Route table.
+ *
+ * NOTE THE ORDER OF /assets/new AND /assets/:assetId. React Router ranks
+ * routes by specificity rather than by declaration order, so a static segment
+ * wins over a dynamic one and "new" is not parsed as an id. That is worth
+ * knowing rather than relying on: under a router that matched in order, this
+ * would try to load asset "new", the request would 422 on `ge=1`, and the
+ * create page would be unreachable for a reason nobody would guess from the
+ * symptom.
+ *
+ * RoleRoute wraps the write screens. It controls what RENDERS and is not
+ * security — require_role on the backend is. It exists so a technician
+ * following a stale link sees an explanation instead of a form that 403s on
+ * submit after they have filled it in.
  */
 export default function App() {
   return (
@@ -15,7 +30,14 @@ export default function App() {
 
       <Route element={<ProtectedRoute />}>
         <Route element={<AppLayout />}>
-          <Route path="/" element={<Placeholder title="Assets" />} />
+          <Route path="/" element={<AssetListPage />} />
+
+          <Route element={<RoleRoute allow={['supervisor', 'admin']} />}>
+            <Route path="/assets/new" element={<AssetFormPage />} />
+            <Route path="/assets/:assetId/edit" element={<AssetFormPage />} />
+          </Route>
+
+          <Route path="/assets/:assetId" element={<AssetDetailPage />} />
           <Route path="/ask" element={<Placeholder title="Ask" />} />
         </Route>
       </Route>
@@ -30,7 +52,7 @@ function Placeholder({ title }: { title: string }) {
   return (
     <div>
       <h1 className="text-xl font-semibold text-slate-900">{title}</h1>
-      <p className="mt-2 text-sm text-slate-600">Built in Phase 7B.</p>
+      <p className="mt-2 text-sm text-slate-600">Built in Phase 7C.</p>
     </div>
   )
 }
