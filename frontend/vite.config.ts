@@ -17,6 +17,25 @@ import { defineConfig } from 'vitest/config'
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  build: {
+    // BUILT ASSETS GO IN /static/, NOT VITE'S DEFAULT /assets/.
+    //
+    // The default collides with this application's own route namespace.
+    // App.tsx declares /assets/:assetId, /assets/new and /assets/:assetId/edit,
+    // and Vite would emit index-BZyUPVRU.js into the same /assets/ path — two
+    // unrelated meanings of one word, distinguishable only by guessing which
+    // requests are files.
+    //
+    // That collision produced a real bug: nginx's cache rule for /assets/
+    // prefix-matched ahead of the SPA fallback, so every reload of an asset
+    // detail page 404d in production while every in-app link worked, because
+    // client-side navigation never reaches the server.
+    //
+    // The fix could have been a regex matching asset-shaped filenames. This is
+    // better: separate namespaces need no rule to tell them apart, and a
+    // future route like /assets/export.csv would defeat any extension list.
+    assetsDir: 'static',
+  },
   server: {
     port: 5173,
     // NO PROXY, deliberately. Proxying /api to the backend would make the

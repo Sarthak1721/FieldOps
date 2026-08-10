@@ -1,0 +1,31 @@
+# ---------------------------------------------------------------------------
+# node_modules is the important line here.
+#
+# Without it, `COPY . .` uploads the host's node_modules to the daemon — tens
+# of thousands of files — and then `npm ci` overwrites them anyway. Worse, the
+# host tree may contain platform-specific binaries (esbuild, lightningcss,
+# @tailwindcss/oxide all ship native builds) compiled for Windows, which would
+# silently shadow the Linux ones inside the image.
+#
+# .env is excluded for the same reason as the backend's: layers are
+# append-only, so a file copied and then deleted is still in the image.
+# ---------------------------------------------------------------------------
+
+node_modules/
+dist/
+coverage/
+
+.env
+.env.*
+!.env.example
+
+*.tsbuildinfo
+
+.git/
+.gitignore
+Dockerfile
+.dockerignore
+
+# Tests do not ship. They run in CI against source, and shipping them would
+# put the entire testing-library tree into a build that discards it anyway.
+tests/
