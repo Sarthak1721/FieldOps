@@ -1,69 +1,142 @@
 # ---------------------------------------------------------------------------
-# Local development infrastructure.
+# The whole stack, one command.
 #
-# This file describes the SERVICES our app depends on — not the app itself.
-# The app gets containerised in Phase 8; today we only need a database.
+#   docker compose up -d --build   build and start everything
+#   docker compose ps              what is running, and whether it is healthy
+#   docker compose logs -f api     follow one service
+#   docker compose down            stop (data survives)
+#   docker compose down -v         stop AND delete the volumes (full reset)
 #
-#   docker compose up -d      start in the background
-#   docker compose ps         see what is running
-#   docker compose logs -f db follow the database logs
-#   docker compose down       stop (data survives)
-#   docker compose down -v    stop AND delete the data volume (full reset)
+# Until Phase 8 this file described only the database, because that was the
+# only thing the app DEPENDED on. Now it describes the app too, and the
+# reason to bother is not deployment convenience: it is that a new machine
+# runs one command instead of following a page of setup instructions that
+# drift out of date the week after they are written.
 #
-# Why Docker instead of installing Postgres on Windows:
-#   * Every developer, CI runner and production server gets the SAME
-#     Postgres version. "Works on my machine" usually means "my Postgres
-#     is 14 and yours is 16".
-#   * `down -v` gives you a pristine database in seconds. Priceless when
-#     you are learning migrations and will absolutely wreck the schema.
-#   * pgvector (Phase 6) is a compiled C extension. Installing it on
-#     Windows by hand is genuinely painful; here it is already baked in.
+# TARGET: A SINGLE NODE. That choice is load-bearing for four deferred items.
+# Named volumes make local PDF storage durable, one API process makes the
+# in-memory rate limiter correct rather than approximate, and BackgroundTasks
+# only loses work on a restart you control. Move to multiple replicas and all
+# three become bugs — object storage, Redis and a real queue stop being
+# "later" and start being "before you deploy". The reasons are recorded in
+# the code where each shortcut lives.
 # ---------------------------------------------------------------------------
 
 services:
   db:
-    # pgvector/pgvector:pg16 == the official Postgres 16 image with the
-    # pgvector extension precompiled. We pin the MAJOR version: Postgres
-    # does not auto-upgrade data directories, so drifting from 16 to 17
-    # silently would break the volume.
+    # pgvector/pgvector:pg16 == official Postgres 16 with pgvector precompiled.
+    # We pin the MAJOR version: Postgres does not auto-upgrade data
+    # directories, so drifting from 16 to 17 silently would break the volume.
     image: pgvector/pgvector:pg16
     container_name: fieldops-db
     restart: unless-stopped
 
     environment:
-      # These are read by the Postgres image's entrypoint on FIRST boot to
-      # create the superuser and initial database. They only take effect
-      # when the data volume is empty — changing them later does nothing
-      # until you `docker compose down -v`.
-      POSTGRES_USER: fieldops
-      POSTGRES_PASSWORD: fieldops_dev_password
-      POSTGRES_DB: fieldops
-      # Deterministic collation, so ORDER BY behaves identically for
-      # everyone regardless of host locale.
+      POSTGRES_USER: ${POSTGRES_USER:-fieldops}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fieldops_dev_password}
+      POSTGRES_DB: ${POSTGRES_DB:-fieldops}
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
 
     ports:
-      # HOST:CONTAINER — we expose 5433 on the host, not 5432.
-      # If you ever install Postgres natively on Windows it will claim
-      # 5432, and the resulting "connection refused / wrong database"
-      # confusion costs people entire afternoons. Avoid the collision.
+      # HOST:CONTAINER — 5433 on the host, not 5432. A natively installed
+      # Postgres on Windows claims 5432, and the resulting "connection
+      # refused / wrong database" confusion costs people entire afternoons.
       - "5433:5432"
 
     volumes:
-      # Named volume: the data lives in Docker's storage, NOT in your repo.
-      # Without this, every `docker compose down` would wipe your database.
       - fieldops_pgdata:/var/lib/postgresql/data
 
     healthcheck:
-      # Docker runs this inside the container to decide if the service is
-      # actually ready. Postgres accepts TCP connections seconds BEFORE it
-      # is ready to answer queries, so "the port is open" is not enough.
-      # In Phase 8 the API container will wait on this condition.
-      test: ["CMD-SHELL", "pg_isready -U fieldops -d fieldops"]
+      # Postgres accepts TCP connections seconds BEFORE it can answer queries,
+      # so "the port is open" is not readiness. The api service waits on this.
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-fieldops} -d ${POSTGRES_DB:-fieldops}"]
       interval: 5s
       timeout: 3s
       retries: 10
       start_period: 10s
 
+  api:
+    build:
+      context: ./backend
+    container_name: fieldops-api
+    restart: unless-stopped
+
+    # Read the same file the developer uses. Compose does NOT require it to
+    # exist at build time, so a missing .env fails at startup with a config
+    # error naming the variable — which is what Settings was written to do —
+    # rather than baking a placeholder into the image.
+    env_file:
+      - ./backend/.env
+
+    environment:
+      # Overrides for values that differ INSIDE the network. The container
+      # cannot reach 127.0.0.1:5433 — that is the host's loopback, not its
+      # own. `db` is the service name, and Compose's DNS resolves it. Port
+      # 5432 because inside the network we talk to the container's real port,
+      # not the published one.
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+      # The frontend is served from port 5173 on the host in development and
+      # port 8080 by nginx here. Both are listed, because both are real.
+      CORS_ORIGINS: '["http://localhost:8080","http://127.0.0.1:8080","http://localhost:5173","http://127.0.0.1:5173"]'
+
+    ports:
+      - "8000:8000"
+
+    volumes:
+      # Uploaded manuals survive a rebuild. Without this every
+      # `docker compose up --build` silently discards every PDF while leaving
+      # the manual ROWS in the database — so the API reports "ready" for
+      # documents that no longer exist, and every answer grounded in them
+      # quietly stops working.
+      - fieldops_manuals:/app/storage
+
+    depends_on:
+      db:
+        # NOT just `depends_on: [db]`, which only waits for the container to
+        # START. Alembic would then race a Postgres that is still recovering
+        # and fail perhaps one boot in five — the worst failure rate, because
+        # it reads as flakiness rather than as a bug.
+        condition: service_healthy
+
+    # MIGRATIONS BEFORE THE SERVER, in the entrypoint.
+    #
+    # Correct for exactly one replica, which is what this file describes. With
+    # several, every container races to apply the same migration; Alembic
+    # takes a lock so they do not corrupt anything, but the losers sit blocked
+    # through their start period and get killed as unhealthy. A multi-replica
+    # deployment runs migrations as a separate job before rolling the
+    # instances — a different file, and a different set of trade-offs.
+    # NOTE THE `exec`. Without it, `sh -c` stays PID 1 and uvicorn is its
+    # child — and sh does not forward signals. The container would then ignore
+    # `docker compose down` until the 10-second timeout and get SIGKILLed
+    # mid-request, on every single deploy. `exec` replaces the shell with
+    # uvicorn, so uvicorn IS PID 1 and receives SIGTERM directly.
+    #
+    # The Dockerfile's CMD is exec-form for exactly this reason; overriding it
+    # with a shell command here would have quietly undone that.
+    command: >
+      sh -c "alembic upgrade head &&
+             exec uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        # BAKED INTO THE BUNDLE at build time, not read at runtime. Vite
+        # inlines VITE_* during the build, so changing this needs a rebuild —
+        # `docker compose up -d` alone will not pick it up.
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
+    container_name: fieldops-web
+    restart: unless-stopped
+
+    ports:
+      - "8080:80"
+
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   fieldops_pgdata:
+  fieldops_manuals:
