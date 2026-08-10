@@ -96,16 +96,19 @@ jobs:
         # A MODEL CHANGE WITHOUT A MIGRATION passes every test — the test
         # database is built from the models on some setups, and from
         # migrations on others, and the two silently diverge until a deploy
-        # hits a column that does not exist. `--autogenerate` writing a
-        # non-empty migration here means someone edited a model and forgot.
-        run: |
-          alembic revision --autogenerate -m "ci drift check" --rev-id ci_drift
-          if grep -qE "op\.(add|drop|alter|create)" alembic/versions/ci_drift_*.py; then
-            echo "::error::Models have drifted from migrations. Generate one."
-            cat alembic/versions/ci_drift_*.py
-            exit 1
-          fi
-          rm -f alembic/versions/ci_drift_*.py
+        # hits a column that does not exist.
+        #
+        # `alembic check` runs the same comparison autogenerate does and exits
+        # non-zero on a difference, WITHOUT writing a file. The version that
+        # generated a throwaway revision and grepped it needed a --rev-id that
+        # could collide, a grep that had to guess which op names matter, and
+        # an `rm -f` inside alembic/versions/ — three ways to be wrong, and the
+        # third one deletes migrations if the glob ever slips.
+        #
+        # It also silences the SERIAL-sequence noise (assets_id_seq and
+        # friends) as INFO rather than emitting it as an operation, which was
+        # the false-positive class this step was most likely to trip on.
+        run: alembic check
 
       - name: Test
         working-directory: backend
