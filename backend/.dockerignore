@@ -1,0 +1,43 @@
+# ---------------------------------------------------------------------------
+# What NOT to send to the Docker daemon.
+#
+# THIS FILE IS A SECURITY CONTROL, not a speed optimisation, and the reason is
+# how layers work. `COPY . .` copies everything in the build context. If .env
+# is in that context it lands in a layer — and deleting it in a LATER layer
+# does not remove it, because layers are append-only. The file stays in the
+# image, extractable by anyone who can pull it, invisible to `docker run ls`.
+#
+# The speed is real too: without this, the build context includes .venv and
+# .git, which is hundreds of megabytes uploaded to the daemon on every build.
+# ---------------------------------------------------------------------------
+
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Uploaded manuals. They belong in a volume, not baked into the image — and
+# there are currently eight orphaned ones on disk from Phases 6A/6B.
+storage/
+
+.git/
+.gitignore
+Dockerfile
+.dockerignore
+
+# Tests do not ship. They are run in CI against the source, not against the
+# image, and shipping them adds files and pytest's imports to a production
+# container for no benefit.
+tests/
