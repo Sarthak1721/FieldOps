@@ -191,7 +191,20 @@ jobs:
             exit 1
           fi
 
-      - name: No secrets in tracked files
+      - name: No token-shaped secrets in tracked files
+        # THE NAME IS DELIBERATELY NARROWER THAN "no secrets".
+        #
+        # It was called "No secrets in tracked files" and that overclaimed.
+        # This step looks for token SHAPES and for assignments inside .env
+        # files. A hardcoded `"password": "admin123"` in a .py file is
+        # neither, and seed.py carried exactly that — passing this step the
+        # whole time.
+        #
+        # A green check whose name is broader than its behaviour is worse than
+        # no check, because it converts "we did not look" into "we looked and
+        # it was fine". Naming it honestly is most of the fix; the other part
+        # is the ENVIRONMENT guard now in seed.py.
+        #
         # TWO CHECKS, because the obvious one does not work.
         #
         # The first version of this step grepped every tracked file for

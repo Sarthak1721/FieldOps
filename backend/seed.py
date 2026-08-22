@@ -22,14 +22,42 @@ logger = logging.getLogger(__name__)
 async def main() -> None:
     # Imports inside the function so the module can be imported without
     # side effects — the same discipline as app/main.py.
-    from app.core.config import get_settings
-    from app.core.security import hash_password
-    from app.db.session import get_sessionmaker, dispose_engine
-    from app.models.user import User, UserRole
-    from app.models.asset import Asset
     from sqlalchemy import select
 
+    from app.core.config import get_settings
+    from app.core.security import hash_password
+    from app.db.session import dispose_engine, get_sessionmaker
+    from app.models.asset import Asset
+    from app.models.user import User, UserRole
+
     settings = get_settings()
+
+    # REFUSE ANYWHERE BUT LOCAL DEVELOPMENT.
+    #
+    # This script hardcodes weak demo passwords, which is fine for a throwaway
+    # database on a laptop and a serious problem anywhere else: run it against
+    # a real deployment and you have just created an administrator whose
+    # password is "admin123", silently, with a success message.
+    #
+    # The guard is what makes the hardcoded passwords defensible. Without it,
+    # the only thing standing between a demo convenience and a production
+    # admin account is somebody reading the docstring first.
+    #
+    # NOTE FOR ANYONE READING THIS AS A SECURITY QUESTION: the passwords below
+    # were invisible to the repository's own secret scan, which looks for
+    # token SHAPES and for assignments in .env files. `"password": "admin123"`
+    # inside a .py file is neither. A scan passing means no token-shaped
+    # secret is committed — it has never meant no weak credential is.
+    if settings.ENVIRONMENT != "local":
+        logger.error(
+            "seed.py refuses to run with ENVIRONMENT=%s. It creates accounts "
+            "with known demo passwords and is for local development only. "
+            "Bootstrap a real deployment with a one-off script and a real "
+            "password instead.",
+            settings.ENVIRONMENT,
+        )
+        raise SystemExit(1)
+
     session_factory = get_sessionmaker()
 
     async with session_factory() as session:
