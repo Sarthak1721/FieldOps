@@ -18,6 +18,17 @@ env/
 *.pem
 *.key
 
+# ---- Personal study material & editor debris ----
+#
+# The interview-prep exports are personal notes that happen to live in the
+# working directory. Named here rather than remembered, because "do not
+# `git add -A` that one file" is not a rule — it is a hope, and this project
+# has now been caught four times by checks that depended on someone
+# remembering to look.
+FieldOps_Interview_Prep.*
+.~lock.*#
+*.tmp
+
 # ---- Test / coverage artifacts ----
 .pytest_cache/
 .coverage

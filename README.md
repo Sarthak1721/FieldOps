@@ -1,106 +1,193 @@
 # FieldOps AI
 
-Industrial asset inspection & maintenance assistant.
+[![CI](https://github.com/Sarthak1721/FieldOps/actions/workflows/ci.yml/badge.svg)](https://github.com/Sarthak1721/FieldOps/actions/workflows/ci.yml)
 
-Field technicians log inspections against industrial assets (pumps, compressors,
-valves). Equipment manuals are uploaded as PDFs and indexed into a vector store.
-An LLM then answers operational questions — *"why is bearing temperature high on
-PUMP-014?"* — grounded in both the manual text and that asset's inspection history.
+Industrial asset inspection and maintenance assistant.
+
+Technicians log inspections against equipment — pumps, compressors, valves.
+Supervisors upload the equipment manuals as PDFs, which are chunked, embedded
+and indexed into pgvector. Anyone can then ask an operational question in plain
+language and get an answer **grounded only in those manuals**, with page-level
+citations they can walk over and verify.
+
+> **The design decision worth knowing about:** if nothing retrieved clears a
+> similarity floor, the language model is never called at all. The system
+> returns a refusal, not a guess.
+>
+> A model handed a question with no context will answer it anyway — fluently
+> and confidently. In a plant, a confident wrong answer about a thermal limit
+> is worse than no answer, so "I don't have that in the manuals" is a feature
+> rather than a failure.
+
+---
+
+## Run it
+
+One command brings up Postgres, the API and the frontend, health-gated in
+order:
+
+```bash
+cp backend/.env.example backend/.env      # then set JWT_SECRET_KEY
+docker compose up -d --build
+```
+
+| | |
+|---|---|
+| Web | http://localhost:8080 |
+| API | http://localhost:8000/api/v1/health |
+| API docs | http://localhost:8000/docs |
+
+The answering feature needs an LLM key — set `LLM_PROVIDER` to `gemini` or
+`anthropic` in `backend/.env` and supply the matching key. **Without one the
+app runs normally and `/ask` returns 503:** a missing optional integration is
+a degraded feature, never a dead process.
+
+---
 
 ## Stack
 
-| Layer     | Choice                                      |
-|-----------|---------------------------------------------|
-| API       | FastAPI + Pydantic v2                       |
-| Database  | PostgreSQL + SQLAlchemy 2.x + Alembic       |
-| Vectors   | pgvector (inside the same Postgres)         |
-| AI        | LangChain (retrieval + prompt orchestration)|
-| Auth      | JWT access/refresh tokens, bcrypt hashing   |
-| Frontend  | React + Vite + Tailwind CSS                 |
-| Testing   | pytest                                      |
-| CI/CD     | GitHub Actions                              |
-| Packaging | Docker + docker-compose                     |
+| Layer | Choice |
+|---|---|
+| API | FastAPI 0.115, Pydantic v2, async SQLAlchemy 2.0 + asyncpg |
+| Database | PostgreSQL 16, Alembic migrations |
+| Vectors | pgvector with an HNSW index, cosine distance |
+| Embeddings | fastembed / ONNX, `BAAI/bge-small-en-v1.5`, 384 dimensions |
+| Answers | Anthropic or Google Gemini, behind a `Protocol` so either is swappable |
+| Auth | JWT access + refresh with rotation, bcrypt, three roles |
+| Frontend | React 18, TypeScript strict, Vite, Tailwind v4, React Router 7, TanStack Query |
+| Tests | pytest (268) and Vitest (74) |
+| CI | GitHub Actions — lint, typecheck, tests, build, migration drift, secret scan |
+| Packaging | Multi-stage Docker, nginx, docker compose |
+
+Embeddings run locally on CPU. No embedding data leaves the machine; only the
+final question and its retrieved excerpts reach the LLM provider.
+
+---
 
 ## Architecture
 
-Strict one-way dependency flow. A layer may only call the layer below it.
+Strict one-way dependency flow — a layer may only call the layer below it.
 
 ```
 HTTP request
     │
     ▼
-Router      app/api/v1/routes/   HTTP concerns only: URL, status, schemas
-    │
+Router      app/api/v1/routes/   HTTP only: URLs, status codes, schemas
+    │                            no branching, no queries
     ▼
 Service     app/services/        business rules, orchestration, transactions
     │
     ▼
-Repository  app/repositories/    the only place SQL / ORM queries live
+Repository  app/repositories/    the only place SQL and ORM queries live
     │
     ▼
-Database    PostgreSQL
+PostgreSQL
 ```
 
-Cross-cutting, usable from anywhere: `app/core/` (config, logging, security),
+The test for whether it is working: **swap the database and count the files
+that change.** One layer.
+
+Cross-cutting: `app/core/` (config, logging, security, rate limiting),
 `app/schemas/` (API contracts), `app/models/` (ORM tables).
 
-## Local setup (Windows / PowerShell)
+Separate schemas per direction — `AssetCreate`, `AssetUpdate`, `AssetRead` —
+because the fields differ by direction and one shared class would force every
+field to be optional, destroying validation on create and opening the door to
+mass assignment. `AssetRead` is a security boundary: a new column stays
+private until someone deliberately exposes it.
 
-```powershell
-cd D:\Projects\fieldops-ai\backend
+---
 
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
+## What is worth reading
 
-pip install --upgrade pip
+If you are looking through this as a portfolio piece, these are the files where
+the reasoning lives:
+
+| File | Why |
+|---|---|
+| `backend/app/services/rag.py` | The refusal path, and the system/user prompt split as a security boundary |
+| `backend/app/repositories/manual.py` | The vector query — why the operator must match the index, why the similarity floor is applied after the limit |
+| `backend/app/core/security.py` | bcrypt's 72-byte limit, JWT type claims as an authorization boundary |
+| `frontend/src/lib/apiClient.ts` | Single-flight token refresh, and the stampede it prevents |
+| `frontend/src/lib/redirect.ts` | Open-redirect handling, including the protocol-relative and control-character bypasses |
+| `.github/workflows/ci.yml` | Which checks exist, and why each one is there |
+
+Comments throughout explain **why**, not what. Several record a bug that
+motivated the line.
+
+---
+
+## Development
+
+```bash
+cd backend
+python -m venv .venv && source .venv/bin/activate   # Windows: .\.venv\Scripts\Activate.ps1
 pip install -r requirements-dev.txt
+cp .env.example .env
 
-Copy-Item .env.example .env
-```
-
-Run the server:
-
-```powershell
+docker compose up -d db     # Postgres 16 + pgvector on host port 5433
+alembic upgrade head
 uvicorn app.main:app --reload
 ```
 
-* API:  http://127.0.0.1:8000/api/v1/health
-* Docs: http://127.0.0.1:8000/docs
-
-Start the database and apply migrations:
-
-```powershell
-cd D:\Projects\fieldops-ai
-docker compose up -d          # Postgres 16 + pgvector on host port 5433
-
-cd backend
-alembic upgrade head          # bring the schema to the latest revision
-alembic current               # which revision the database is on
-alembic check                 # does the schema match the models?
+```bash
+cd frontend
+npm ci
+npm run dev                 # http://localhost:5173
 ```
 
-The schema changes **only** via a migration. Never call
-`Base.metadata.create_all()` — it creates missing tables but never alters
-existing ones, so it silently does nothing the moment a table already exists.
+The dev server deliberately has **no proxy** to the API, so the browser talks
+cross-origin exactly as it does in production. That is what surfaced a missing
+CORS configuration immediately rather than on a deploy.
 
-Run the checks:
+### Checks
 
-```powershell
-pytest              # everything (the slow tests open real sockets)
-pytest -m "not slow"  # sub-second feedback loop
-ruff check .        # lint
-ruff format .       # format
+```bash
+# backend
+pytest                      # everything, including integration
+pytest -m "not integration and not slow"    # sub-second feedback loop
+ruff check .
+alembic check               # have the models drifted from the migrations?
+
+# frontend
+npm run verify              # typecheck (×2) → lint → test → build
 ```
 
-## Project status
+`npm run typecheck` runs twice on purpose: once over `src/` **without** the
+test runner's globals, once over `tests/` with them. Listing them in one
+config made `describe` and `expect` ambient inside application code —
+compiles, ships, throws in a browser.
 
-- [x] Phase 1 — scaffolding, config, logging, health endpoint, first tests
-- [x] Phase 2 — PostgreSQL, SQLAlchemy, Alembic migrations, Asset model
-- [x] Phase 3 — assets CRUD, error handling, sorting, status transitions, soft delete
-- [x] Phase 4A — users, bcrypt, JWT access + refresh tokens
-- [x] Phase 4B — role enforcement, logout/revocation, login rate limiting
-- [x] Phase 5 — inspections, relationships, eager loading, the N+1 problem
-- [x] Phase 6A — PDF upload, chunking, embeddings, pgvector, semantic search
-- [x] Phase 6B — grounded LLM answers with citations (Anthropic)
-- [ ] Phase 7 — React + Vite + Tailwind frontend
-- [ ] Phase 8 — Docker, GitHub Actions, deployment
+Schema changes go through a migration, always. Never
+`Base.metadata.create_all()`: it creates missing tables and never alters
+existing ones, so it silently does nothing the moment a table exists.
+
+---
+
+## Known limitations
+
+Deliberate, with the reasoning recorded where each shortcut lives. Listed
+because a system whose compromises are undocumented is harder to trust than
+one whose compromises are stated.
+
+- **Manual ingestion uses `BackgroundTasks`** — same process, no retry, no
+  durability. A restart mid-ingestion leaves a manual stuck, so startup marks
+  those `failed` rather than re-queueing them: retrying work that died
+  *because of the file* would crash the parser on every boot forever. A real
+  queue is the correct answer.
+- **Uploaded PDFs live on a Docker volume**, not object storage. Fine for one
+  node; replicas cannot share a filesystem.
+- **Rate limiting is in-process**, so it is correct for one worker and
+  approximate for several. Redis is the fix.
+- **The embedding model downloads on first use**, so a fresh container needs
+  network at startup. Baking it into the image is an image-size trade-off not
+  yet made.
+- **There is no manual delete endpoint.**
+- **Route guards are not security.** They control what renders;
+  `require_role` on the backend is the enforcement.
+
+---
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
