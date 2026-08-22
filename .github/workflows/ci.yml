@@ -192,21 +192,47 @@ jobs:
           fi
 
       - name: No secrets in tracked files
-        # ASSERTS THAT NO MATCHING LINE CARRIES A VALUE, not that the pattern
-        # is absent. .env.example documents every variable by name, so
-        # "grep finds nothing" is unachievable and "grep finds exactly N
-        # lines" breaks the moment a variable is added. The invariant that
-        # actually holds is: an identifier may appear, a value may not.
+        # TWO CHECKS, because the obvious one does not work.
+        #
+        # The first version of this step grepped every tracked file for
+        # VARIABLE NAMES followed by a value. It would have failed on its own
+        # repository the first time it ran: `GEMINI_API_KEY: SecretStr | None
+        # = None` is a Python type annotation, and
+        # `JWT_SECRET_KEY=DEFAULT_JWT_SECRET` is a test referencing a named
+        # constant. Both match "an identifier, then a value" perfectly well.
+        #
+        # Found by running it by hand before the first push. It had never
+        # executed — which is the fourth time in this project that a check
+        # everyone assumed was working turned out never to have run.
         run: |
-          matches=$(git ls-files -z \
-            | xargs -0 grep -nE '(GEMINI_API_KEY|ANTHROPIC_API_KEY|JWT_SECRET_KEY|POSTGRES_PASSWORD)[[:space:]]*[=:][[:space:]]*[^[:space:]"'"'"'{}$]' \
+          # (a) KNOWN TOKEN SHAPES, anywhere in any tracked file. Precise
+          # enough to have near-zero false positives, and the only check that
+          # would catch a key pasted into a comment, a fixture or a test.
+          shapes=$(git ls-files -z | xargs -0 grep -nE \
+            'AIza[0-9A-Za-z_-]{30,}|sk-ant-[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{30,}|AKIA[0-9A-Z]{16}' \
             || true)
-          # Anything assigning a literal is a finding, EXCEPT the known dev
-          # placeholders that are meant to be committed and are useless.
-          real=$(echo "$matches" | grep -vE 'dev-only-insecure-change-me|fieldops_dev_password|fieldops_ci_password|sk-ant-\.\.\.' | grep -v '^$' || true)
-          if [ -n "$real" ]; then
+
+          # (b) ASSIGNMENTS IN ENV-SHAPED FILES ONLY — the only place a value
+          # is expected to appear at all. Anchored at the start of the line,
+          # so a commented placeholder is not a finding.
+          #
+          # The value must contain a NON-DIGIT. ACCESS_TOKEN_EXPIRE_MINUTES=15
+          # and LLM_MAX_TOKENS=1024 have "TOKEN" in the name and a duration in
+          # the value; a purely numeric value is not a credential. That was
+          # the second false positive this step produced against its own
+          # repository, and like the first it was found by running it rather
+          # than by reading it.
+          envs=$(git ls-files -z -- '*.env*' \
+            | xargs -0 grep -nE '^[A-Z_]*(KEY|PASSWORD|SECRET|TOKEN)[A-Z_]*=.*[^0-9[:space:]]' \
+            2>/dev/null || true)
+          envs=$(echo "$envs" \
+            | grep -vE 'dev-only-insecure-change-me|fieldops_dev_password|fieldops_ci_password' \
+            | grep -v '^$' || true)
+
+          if [ -n "$shapes" ] || [ -n "$envs" ]; then
             echo "::error::A secret-shaped value is committed:"
-            echo "$real"
+            echo "$shapes"
+            echo "$envs"
             exit 1
           fi
           echo "No committed secrets."
