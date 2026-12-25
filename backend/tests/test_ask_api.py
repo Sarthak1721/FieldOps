@@ -1,8 +1,8 @@
 """POST /ask over HTTP: what a client may, and may not, influence.
 
 test_rag.py covers how an answer is built. This file covers the edge around
-it — which knobs belong to the client, and what the server holds on to while
-it waits for the model.
+it — which knobs belong to the client, how often one person may ask, and what
+the server holds on to while it waits for the model.
 """
 
 import pytest
@@ -11,11 +11,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 
 from app.api import deps
 from app.core.config import get_settings
+from app.core.rate_limit import SlidingWindowRateLimiter
+from app.models.user import UserRole
 from app.repositories.asset import AssetRepository
 from app.repositories.manual import ManualRepository, SearchHit
 from app.services.llm import LLMResponse
 from app.services.manual import ManualService
 from app.services.rag import RAGService
+from tests.conftest import auth_header, create_user_directly, login
 from tests.test_rag import FakeLLM, FakeManualService, make_hit
 
 pytestmark = pytest.mark.integration
@@ -56,6 +59,15 @@ def rag(technician_client: AsyncClient) -> tuple[FakeManualService, FakeLLM]:
     return manuals, llm
 
 
+def allow(client: AsyncClient, *, per_minute: int, per_day: int) -> None:
+    """Swap in small limits. One pair for the whole test, as in production."""
+    limiters = deps.QuestionLimiters(
+        minute=SlidingWindowRateLimiter(max_requests=per_minute, window_seconds=60),
+        day=SlidingWindowRateLimiter(max_requests=per_day, window_seconds=86400),
+    )
+    overrides(client)[deps.get_question_limiters] = lambda: limiters
+
+
 # --- The similarity floor ---------------------------------------------------
 
 
@@ -86,6 +98,72 @@ async def test_the_floor_comes_from_the_server_settings(
     await technician_client.post("/api/v1/ask", json=QUESTION)
 
     assert manuals.search_calls[0]["min_similarity"] == 0.6
+
+
+# --- How often one person may ask -------------------------------------------
+
+
+async def test_one_person_cannot_ask_without_limit(
+    technician_client: AsyncClient,
+    db_session: AsyncSession,
+    rag: tuple[FakeManualService, FakeLLM],
+) -> None:
+    """Every question is a paid LLM call. Before this, sixty in a row from one
+    account all went through, and nothing would have stopped six thousand."""
+    _manuals, llm = rag
+    allow(technician_client, per_minute=2, per_day=100)
+
+    codes = [
+        (await technician_client.post("/api/v1/ask", json=QUESTION)).status_code
+        for _ in range(3)
+    ]
+
+    assert codes == [200, 200, 429]
+    assert len(llm.calls) == 2, "the refused question still reached the model"
+
+    # Limited per PERSON: a colleague on the same office network is unaffected.
+    await create_user_directly(
+        db_session, email="colleague@example.com", role=UserRole.TECHNICIAN
+    )
+    tokens = await login(technician_client, "colleague@example.com")
+    response = await technician_client.post(
+        "/api/v1/ask", json=QUESTION, headers=auth_header(tokens["access_token"])
+    )
+    assert response.status_code == 200
+
+
+async def test_the_limit_says_how_long_to_wait(
+    technician_client: AsyncClient, rag: tuple[FakeManualService, FakeLLM]
+) -> None:
+    """A minute and a day need different advice. "Wait a moment" is wrong for
+    someone who has used up today's questions."""
+    allow(technician_client, per_minute=1, per_day=100)
+    await technician_client.post("/api/v1/ask", json=QUESTION)
+    minute = await technician_client.post("/api/v1/ask", json=QUESTION)
+
+    allow(technician_client, per_minute=100, per_day=1)
+    await technician_client.post("/api/v1/ask", json=QUESTION)
+    day = await technician_client.post("/api/v1/ask", json=QUESTION)
+
+    assert minute.status_code == day.status_code == 429
+    assert 0 < int(minute.headers["Retry-After"]) <= 60
+    assert int(day.headers["Retry-After"]) > 3600
+    assert "today" in day.json()["error"]["message"]
+
+
+async def test_the_default_limit_is_switched_on(
+    technician_client: AsyncClient, rag: tuple[FakeManualService, FakeLLM]
+) -> None:
+    """The tests above bring their own limits. This one proves the endpoint is
+    wired to the real ones."""
+    allowed = get_settings().ASK_LIMIT_PER_MINUTE
+
+    codes = [
+        (await technician_client.post("/api/v1/ask", json=QUESTION)).status_code
+        for _ in range(allowed + 1)
+    ]
+
+    assert codes == [200] * allowed + [429]
 
 
 # --- What is held while the model thinks ------------------------------------

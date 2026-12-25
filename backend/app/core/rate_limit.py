@@ -29,6 +29,7 @@ brute-force and they make the behaviour testable.
 """
 
 import logging
+import math
 import time
 from collections import defaultdict, deque
 
@@ -72,6 +73,18 @@ class SlidingWindowRateLimiter:
 
         hits.append(now)
         return True
+
+    def retry_after(self, key: str) -> int:
+        """Whole seconds until this caller may try again, for `Retry-After`.
+
+        That is when the OLDEST counted request leaves the window, not a full
+        window from now. Rounded up, because a client told to wait 0 seconds
+        would come straight back and be refused again.
+        """
+        hits = self._hits.get(key)
+        if not hits:
+            return 0
+        return max(math.ceil(hits[0] + self._window - time.monotonic()), 1)
 
     def reset(self, key: str | None = None) -> None:
         """Clear counters. Used by tests, and after a successful login.

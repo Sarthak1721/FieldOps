@@ -262,6 +262,14 @@ class Settings(BaseSettings):
     # text still scores around 0.5. Change the model and choose it again.
     RAG_MIN_SIMILARITY: float = Field(default=0.6, ge=0.0, le=1.0)
 
+    # How many questions one person may ask. Each is a paid LLM call, so with
+    # no limit one account, or one stuck script, can run up the whole bill.
+    #
+    # Two windows because they stop different things: the minute limit stops a
+    # loop, the day limit caps what a single account can cost you.
+    ASK_LIMIT_PER_MINUTE: int = Field(default=10, ge=1)
+    ASK_LIMIT_PER_DAY: int = Field(default=200, ge=1)
+
     @property
     def llm_enabled(self) -> bool:
         """Is a provider selected AND does it have a key?

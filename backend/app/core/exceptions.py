@@ -119,8 +119,12 @@ class RateLimitedError(FieldOpsError):
     """
 
     def __init__(
-        self, message: str = "Too many attempts. Please try again shortly."
+        self,
+        message: str = "Too many attempts. Please try again shortly.",
+        *,
+        retry_after: int = 60,
     ) -> None:
+        self.retry_after = retry_after
         super().__init__(message)
 
 

@@ -12,6 +12,7 @@ an abstraction (a Depends marker), not on a constructor call.
 
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from functools import lru_cache
 from typing import Annotated
 
@@ -425,3 +426,65 @@ def rate_limit_login(
 
 #: Route signature helper: `limit_key: LoginRateLimitKey`.
 LoginRateLimitKey = Annotated[str, Depends(rate_limit_login)]
+
+
+@dataclass(frozen=True)
+class QuestionLimiters:
+    """The two limits on /ask. See ASK_LIMIT_PER_MINUTE for why two."""
+
+    minute: SlidingWindowRateLimiter
+    day: SlidingWindowRateLimiter
+
+
+@lru_cache
+def get_question_limiters() -> QuestionLimiters:
+    """One pair per process. Same pattern as get_settings."""
+    settings = get_settings()
+    return QuestionLimiters(
+        minute=SlidingWindowRateLimiter(
+            max_requests=settings.ASK_LIMIT_PER_MINUTE, window_seconds=60
+        ),
+        day=SlidingWindowRateLimiter(
+            max_requests=settings.ASK_LIMIT_PER_DAY, window_seconds=24 * 60 * 60
+        ),
+    )
+
+
+async def limit_questions(
+    user: AnyAuthenticatedUser,
+    limiters: Annotated[QuestionLimiters, Depends(get_question_limiters)],
+) -> User:
+    """Throttle paid questions, and return who is asking.
+
+    KEYED ON THE PERSON, unlike login. A login attempt has no identity yet, so
+    the address is all there is to go on. Here the token has been checked, so
+    a colleague behind the same office network is not affected and changing
+    networks does not reset the count.
+
+    THE MINUTE IS CHECKED FIRST so that a refused burst does not also eat into
+    the day's questions.
+
+    `async` although nothing is awaited: FastAPI runs a plain `def` dependency
+    in a thread pool, where two requests could both read the count before
+    either one added to it. On the event loop, checking and counting are one
+    step.
+    """
+    key = f"ask:{user.id}"
+
+    if not limiters.minute.check(key):
+        logger.warning("Question limit (minute) reached by user id=%s", user.id)
+        raise RateLimitedError(
+            "You are asking very quickly. Wait a moment and try again.",
+            retry_after=limiters.minute.retry_after(key),
+        )
+    if not limiters.day.check(key):
+        logger.warning("Question limit (day) reached by user id=%s", user.id)
+        raise RateLimitedError(
+            "You have used all of today's questions. Try again later.",
+            retry_after=limiters.day.retry_after(key),
+        )
+    return user
+
+
+#: A signed-in user who still has questions left.
+AskingUser = Annotated[User, Depends(limit_questions)]

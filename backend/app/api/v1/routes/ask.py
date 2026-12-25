@@ -4,7 +4,7 @@ import logging
 
 from fastapi import APIRouter, status
 
-from app.api.deps import AnyAuthenticatedUser, RAGServiceDep
+from app.api.deps import AskingUser, RAGServiceDep
 from app.schemas.rag import AskRequest, AskResponse, Citation
 
 logger = logging.getLogger(__name__)
@@ -19,19 +19,21 @@ router = APIRouter(tags=["ask"])
     summary="Ask a question answered from uploaded manuals",
     responses={
         422: {"description": "The question could not be processed."},
+        429: {"description": "Too many questions. See Retry-After."},
         503: {"description": "The answer service is not configured or is down."},
     },
 )
 async def ask(
     payload: AskRequest,
     service: RAGServiceDep,
-    current_user: AnyAuthenticatedUser,
+    current_user: AskingUser,
 ) -> AskResponse:
     """Answer a question using ONLY the indexed manuals.
 
-    Any authenticated user may ask. Reading the documentation is the core
-    thing a technician needs the system for, and this is documentation
-    reading with the searching done for them.
+    Any authenticated user may ask, up to a limit per person. Reading the
+    documentation is the core thing a technician needs the system for, and
+    this is documentation reading with the searching done for them — but each
+    answer is also a paid LLM call.
 
     A 200 WITH `grounded: false` IS A SUCCESS, NOT AN ERROR. The system
     looked, found nothing relevant enough, and said so. That is the correct
