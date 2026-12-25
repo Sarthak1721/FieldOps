@@ -225,9 +225,9 @@ async def test_interrupted_manuals_are_failed_with_a_message(
 ) -> None:
     """A manual stuck at PROCESSING is invisible work loss.
 
-    BackgroundTasks has no durability: a crash or a redeploy mid-ingestion
-    leaves the row there forever. The uploader assumes it worked, and every
-    question it should answer comes back "not in the manuals".
+    If the worker dies halfway, the row stays there forever. The uploader
+    assumes it worked, and every question it should answer comes back "not in
+    the manuals".
     """
     _, manual = await seed(db_session, tag="PUMP-9", status=ManualStatus.PROCESSING)
     repository = ManualRepository(db_session)

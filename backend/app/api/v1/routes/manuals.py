@@ -1,11 +1,9 @@
 """Manual upload and semantic search."""
 
-import logging
 from typing import Annotated
 
 from fastapi import (
     APIRouter,
-    BackgroundTasks,
     File,
     Form,
     Path,
@@ -26,8 +24,6 @@ from app.schemas.manual import (
     SearchResponse,
     SearchResult,
 )
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["manuals"])
 
@@ -56,7 +52,6 @@ ManualIdPath = Annotated[int, Path(ge=1)]
 )
 async def upload_manual(
     asset_id: AssetIdPath,
-    background_tasks: BackgroundTasks,
     service: ManualServiceDep,
     settings: SettingsDep,
     uploader: CurrentSupervisor,
@@ -96,36 +91,10 @@ async def upload_manual(
         uploaded_by=uploader,
     )
 
-    # BackgroundTasks runs AFTER the response is sent, in the same process.
-    #
-    # Honest about what that means: if the process restarts mid-task, the
-    # work is lost and the manual sits at PENDING forever. It does not
-    # survive a deploy, it does not retry, and it competes for the same event
-    # loop as live requests.
-    #
-    # A real queue — Celery, arq, RQ — fixes all three, and Phase 8 revisits
-    # it. BackgroundTasks is right for now because it is one line and the
-    # failure mode is visible in the status column rather than hidden.
-    background_tasks.add_task(_process_safely, service, manual.id)
-
+    # NOTHING TO HAND OVER. The row is committed with status PENDING, and that
+    # row IS the job: the worker process picks it up within a second or so.
+    # See app/worker.py for why the work does not happen here.
     return ManualRead.model_validate(manual)
-
-
-async def _process_safely(service: ManualServiceDep, manual_id: int) -> None:
-    """Run processing, swallowing the exception after it is recorded.
-
-    The service already writes the failure to `error_message` and re-raises.
-    Re-raising inside a BackgroundTask logs an unhandled exception against a
-    request that has already returned 202 — noise that looks like a live
-    request failing when it is not.
-
-    The error is not lost: it is in the database, where the client can see
-    it, and in the logs from the service's own logger.exception.
-    """
-    try:
-        await service.process(manual_id)
-    except Exception:  # noqa: BLE001 - already logged and persisted
-        logger.info("Background processing failed for manual id=%s", manual_id)
 
 
 @router.get(

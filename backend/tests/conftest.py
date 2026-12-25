@@ -17,7 +17,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from sqlalchemy.pool import NullPool
 
-from app.api.deps import get_login_limiter
+from app.api.deps import get_login_limiter, get_question_limiters
 from app.core.config import get_settings
 from app.core.security import hash_password
 
@@ -290,7 +290,7 @@ DEFAULT_PASSWORD = "correct-horse-battery"
 
 @pytest.fixture(autouse=True)
 def reset_rate_limiter() -> Iterator[None]:
-    """Clear login throttle counters between tests.
+    """Clear login and question throttle counters between tests.
 
     The limiter is a module-level singleton keyed on client address, and
     every test in this suite shares the same address. Without this, the sixth
@@ -304,6 +304,9 @@ def reset_rate_limiter() -> Iterator[None]:
     """
     yield
     get_login_limiter().reset()
+    # Rebuilt rather than reset: these are created from Settings, and a user
+    # id can repeat between tests because every test rolls its rows back.
+    get_question_limiters.cache_clear()
 
 
 async def create_user_directly(

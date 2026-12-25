@@ -170,11 +170,21 @@ class ManualService:
 
     # --- Processing ---------------------------------------------------------
 
+    async def claim_next(self) -> int | None:
+        """Take the oldest queued manual, or None if nothing is waiting.
+
+        Committed straight away, so the uploader sees "Indexing" while the
+        slow part runs and no transaction stays open behind it.
+        """
+        manual_id = await self._repository.claim_next()
+        await self._session.commit()
+        return manual_id
+
     async def process(self, manual_id: int) -> Manual:
-        """Parse, chunk, embed and store. Runs in the background.
+        """Parse, chunk, embed and store. Runs in the worker, see app/worker.py.
 
         THE WHOLE FAILURE SURFACE IS CAUGHT AND RECORDED. A background job
-        that dies silently leaves a row at PENDING forever, and the user has
+        that dies silently leaves a row at PROCESSING forever, and the user has
         no idea whether it is slow or broken. Storing the error means the API
         can say "this PDF is scanned images with no text layer" — which is by
         far the most common real failure, and completely invisible otherwise.
@@ -203,8 +213,8 @@ class ManualService:
             # ONE batched call, not one per chunk. Model inference has a large
             # fixed cost per invocation and a small marginal cost per item.
             # aembed_documents, NOT embed_documents. The synchronous call
-            # would seize the event loop for the whole batch and freeze every
-            # other request in the process — see the docstring there.
+            # would seize the event loop for the whole batch, and even the
+            # worker needs its loop: a request to stop arrives there.
             vectors = await self._embeddings.aembed_documents(
                 [chunk.content for chunk in chunks]
             )
@@ -312,6 +322,22 @@ class ManualService:
             limit=limit,
             min_similarity=min_similarity,
         )
+
+    async def release_connection(self) -> None:
+        """Give this request's database connection back to the pool.
+
+        For a caller about to wait on something slow that is not the database.
+        A session keeps its connection from its first query until the
+        transaction ends, so without this a request waiting ten seconds for an
+        LLM also keeps one of the pool's connections busy for ten seconds.
+
+        COMMIT, NOT ROLLBACK, although nothing was written. Both return the
+        connection. But rollback also expires every object the session has
+        loaded, including the signed-in user, and reading an expired attribute
+        needs a query that async code cannot run on attribute access. The
+        session stays usable: another query simply takes a new connection.
+        """
+        await self._session.commit()
 
     async def get(self, manual_id: int) -> Manual:
         manual = await self._repository.get_by_id(manual_id)

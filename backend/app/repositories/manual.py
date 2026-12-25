@@ -78,21 +78,49 @@ class ManualRepository:
         )
         return result.scalar_one()
 
+    # --- The queue ----------------------------------------------------------
+
+    async def claim_next(self) -> int | None:
+        """Move the oldest PENDING manual to PROCESSING. None if there is none.
+
+        One UPDATE, so a manual is never picked without also being marked.
+
+        Oldest by updated_at, not created_at. A manual that failed last week
+        and was uploaded again just now joins the back of the queue instead of
+        jumping ahead of everyone who was already waiting.
+        """
+        oldest = (
+            select(Manual.id)
+            .where(Manual.status == ManualStatus.PENDING)
+            .order_by(Manual.updated_at, Manual.id)
+            .limit(1)
+            .scalar_subquery()
+        )
+        result = await self._session.execute(
+            update(Manual)
+            .where(Manual.id == oldest)
+            .values(status=ManualStatus.PROCESSING)
+            .returning(Manual.id)
+        )
+        return result.scalar_one_or_none()
+
     # --- Recovery -----------------------------------------------------------
 
     async def fail_interrupted(self, message: str) -> int:
         """Mark every manual stuck in PROCESSING as FAILED. Returns the count.
 
-        A manual reaches PROCESSING and stays there if the process dies
-        mid-ingestion — a crash, a `docker compose down`, a redeploy.
-        BackgroundTasks has no durability and no retry, so nothing ever moves
-        it on: it sits there forever, the uploader assumes it worked, and
-        every question it should have answered comes back "not in the
-        manuals" with no way to connect the two.
+        A manual reaches PROCESSING and stays there if the worker dies halfway
+        — a crash, a `docker compose down`, a power cut. Nothing else would
+        ever move it on: it sits there forever, the uploader assumes it
+        worked, and every question it should have answered comes back "not in
+        the manuals" with no way to connect the two.
 
         A bulk UPDATE rather than fetch-then-loop. There is no per-row
-        decision to make — every PROCESSING row at startup is interrupted by
-        definition, because nothing else can be running yet.
+        decision to make: the caller holds the worker lock, so nobody else is
+        working and every PROCESSING row is abandoned by definition.
+
+        PENDING rows are left alone. Nobody has started them, so nothing about
+        them is in doubt and the worker simply gets to them next.
 
         FAILED rather than back to PENDING, deliberately. Re-queueing would
         retry work that may have died BECAUSE of the file — a malformed PDF

@@ -74,6 +74,9 @@ class FakeManualService:
         self.search_calls.append({"query": query, **kwargs})
         return self.hits
 
+    async def release_connection(self) -> None:
+        """Nothing to give back. See test_ask_api.py for the real one."""
+
 
 @pytest.fixture
 def settings() -> Settings:
@@ -279,17 +282,21 @@ async def test_answers_expose_only_the_sources_actually_cited() -> None:
 # --- Retrieval wiring -------------------------------------------------------
 
 
-async def test_the_similarity_floor_is_passed_through(
-    settings: Settings,
-) -> None:
+async def test_the_similarity_floor_comes_from_settings() -> None:
     """The floor is the single most important knob here.
 
     In search, a weak result is noise a human filters. Here it becomes an
-    LLM's entire evidence base.
+    LLM's entire evidence base, which is why only the server may set it.
     """
-    service, manuals, _llm = build(settings=settings)
+    service, manuals, _llm = build(
+        settings=Settings(
+            _env_file=None,
+            JWT_SECRET_KEY="unit-test-secret",
+            RAG_MIN_SIMILARITY=0.8,
+        )
+    )
 
-    await service.ask("Why?", min_similarity=0.8)
+    await service.ask("Why?")
 
     assert manuals.search_calls[0]["min_similarity"] == 0.8
 

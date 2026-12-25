@@ -6,16 +6,19 @@ Everything else asks for a session; nothing else constructs one.
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import asynccontextmanager
 from functools import lru_cache
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import (
+    AsyncConnection,
     AsyncEngine,
     AsyncSession,
     async_sessionmaker,
     create_async_engine,
 )
+from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 
@@ -234,6 +237,29 @@ async def check_database_connection() -> bool:
         # The endpoint must never leak connection details to a client.
         logger.exception("Database connectivity check failed")
         return False
+
+
+@asynccontextmanager
+async def dedicated_connection() -> AsyncIterator[AsyncConnection]:
+    """One connection outside the pool, really closed at the end of the block.
+
+    For state that belongs to a connection, such as an advisory lock. "Closing"
+    a pooled connection only hands it back, still open and still holding the
+    lock, so the process would end up locked out by itself.
+
+    AUTOCOMMIT because this can stay open for days, and an open transaction
+    that old stops Postgres cleaning up dead rows in every table.
+    """
+    engine = create_async_engine(
+        get_settings().sqlalchemy_database_uri,
+        poolclass=NullPool,
+        isolation_level="AUTOCOMMIT",
+    )
+    try:
+        async with engine.connect() as connection:
+            yield connection
+    finally:
+        await engine.dispose()
 
 
 async def dispose_engine() -> None:

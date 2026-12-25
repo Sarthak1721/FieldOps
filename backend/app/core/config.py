@@ -9,7 +9,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote_plus
 
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 #: The well-known development placeholder. Deliberately a module constant so
@@ -250,6 +250,25 @@ class Settings(BaseSettings):
     # irrelevant chunks measurably degrade answer quality — the model has to
     # work out what to ignore. Retrieval quality beats retrieval quantity.
     RAG_CONTEXT_CHUNKS: int = 5
+
+    # How similar a passage must be before it counts as evidence. When nothing
+    # reaches this, the LLM is never called and the user gets a refusal, so
+    # this one number is what separates "not in the manuals" from a guess.
+    #
+    # A SERVER SETTING, NOT A REQUEST FIELD. POST /ask used to accept it from
+    # the client, so anyone signed in could send 0 and switch the rule off.
+    #
+    # It belongs to the embedding model: 0.6 suits bge-small, where unrelated
+    # text still scores around 0.5. Change the model and choose it again.
+    RAG_MIN_SIMILARITY: float = Field(default=0.6, ge=0.0, le=1.0)
+
+    # How many questions one person may ask. Each is a paid LLM call, so with
+    # no limit one account, or one stuck script, can run up the whole bill.
+    #
+    # Two windows because they stop different things: the minute limit stops a
+    # loop, the day limit caps what a single account can cost you.
+    ASK_LIMIT_PER_MINUTE: int = Field(default=10, ge=1)
+    ASK_LIMIT_PER_DAY: int = Field(default=200, ge=1)
 
     @property
     def llm_enabled(self) -> bool:

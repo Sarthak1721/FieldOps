@@ -179,7 +179,15 @@ function ManualRow({ manual }: { manual: Manual }) {
         <p className="mt-1 text-xs text-red-700">{manual.error_message}</p>
       )}
 
-      {manual.status !== 'ready' && manual.status !== 'failed' && (
+      {/* Two different waits. "Queued" can also mean that the worker is not
+          running, and then no amount of patience helps, so it says what it is
+          waiting FOR. */}
+      {manual.status === 'pending' && (
+        <p className="mt-1 text-xs text-slate-500">
+          Waiting for the indexing worker to pick it up.
+        </p>
+      )}
+      {manual.status === 'processing' && (
         <p className="mt-1 text-xs text-slate-500">
           Not searchable yet — parsing and embedding a long PDF takes a while.
         </p>

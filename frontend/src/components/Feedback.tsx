@@ -114,8 +114,10 @@ export function describeError(error: unknown): {
     return { message: 'Not found. It may have been deleted.', retryable: false }
   }
 
+  // The backend knows which limit was hit, and "wait a moment" is wrong for
+  // someone who has used up today's questions.
   if (error.status === 429) {
-    return { message: 'Too many requests. Wait a moment.', retryable: true }
+    return { message: error.message, retryable: true }
   }
 
   // 422 and 409 carry a specific, human-written message from the backend.

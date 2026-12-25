@@ -39,47 +39,6 @@ from app.db.session import dispose_engine
 logger = logging.getLogger(__name__)
 
 
-INTERRUPTED_MESSAGE = (
-    "Processing was interrupted by a restart. Upload the file again."
-)
-
-
-async def _recover_interrupted_manuals() -> None:
-    """Fail any manual left mid-ingestion by a previous process.
-
-    WHY THIS IS THREE LINES OF WIRING AROUND A TESTED METHOD
-
-    Nothing in the test suite executes `lifespan`: TestClient is built without
-    a context manager and httpx's ASGITransport does not send lifespan events.
-    That makes startup work free in tests — and completely uncovered by them.
-    So the decision lives in ManualRepository.fail_interrupted, where a test
-    can reach it, and only the call is untested.
-
-    IT MUST NOT PREVENT STARTUP. If the database is briefly unavailable the
-    right outcome is a running app whose readiness probe reports 503 until it
-    recovers, not a container that exits and gets restarted into the same
-    condition. Recovery is a nicety; serving traffic is the job.
-    """
-    from app.db.session import get_sessionmaker
-    from app.repositories.manual import ManualRepository
-
-    try:
-        async with get_sessionmaker()() as session:
-            count = await ManualRepository(session).fail_interrupted(
-                INTERRUPTED_MESSAGE
-            )
-            await session.commit()
-    except Exception:
-        logger.exception("Could not recover interrupted manuals")
-        return
-
-    if count:
-        # WARNING, not INFO. This is always evidence that work was lost —
-        # someone uploaded a manual that never became searchable, and they
-        # have not been told.
-        logger.warning("Marked %s interrupted manual(s) as failed", count)
-
-
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     """Startup / shutdown hook.
@@ -98,7 +57,9 @@ async def lifespan(app: FastAPI):
     # Log the SAFE uri — the one with the password masked.
     logger.info("Database target: %s", settings.safe_database_uri)
 
-    await _recover_interrupted_manuals()
+    # NO CLEANING UP OF HALF-FINISHED MANUALS HERE. Only the worker knows
+    # whether one is being processed right now, so only the worker may decide
+    # that it was abandoned. Restarting the API does not interrupt anything.
 
     yield
 

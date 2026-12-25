@@ -179,7 +179,6 @@ class RAGService:
         question: str,
         *,
         asset_id: int | None = None,
-        min_similarity: float = 0.6,
     ) -> Answer:
         """Retrieve, then generate.
 
@@ -201,7 +200,7 @@ class RAGService:
             question,
             asset_id=asset_id,
             limit=self._settings.RAG_CONTEXT_CHUNKS,
-            min_similarity=min_similarity,
+            min_similarity=self._settings.RAG_MIN_SIMILARITY,
         )
 
         if not hits:
@@ -214,6 +213,12 @@ class RAGService:
                 usage=LLMResponse(text=REFUSAL_TEXT, input_tokens=0, output_tokens=0),
                 grounded=False,
             )
+
+        # NOTHING BELOW NEEDS THE DATABASE, and the next line is the slowest
+        # thing this application does. Holding the connection through it meant
+        # fifteen people waiting for answers used up the whole pool, and even
+        # the asset list had to wait for the model.
+        await self._manuals.release_connection()
 
         response = await self._llm.complete(
             system=SYSTEM_PROMPT,
