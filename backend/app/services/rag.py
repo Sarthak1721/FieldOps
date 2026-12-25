@@ -82,6 +82,14 @@ REFUSAL_TEXT = (
     "The provided manuals do not contain information to answer this question."
 )
 
+#: Shown instead of an answer that cites nothing. Not the refusal text: that
+#: one claims the manuals lack the answer, and here they may well contain it.
+UNCITED_TEXT = (
+    "Related passages were found, but no answer could be tied to a specific "
+    "page, so none is shown. Try rephrasing the question or narrowing it to "
+    "one asset."
+)
+
 #: Matches [1], [12] and so on.
 _CITATION_PATTERN = re.compile(r"\[(\d+)\]")
 
@@ -217,18 +225,29 @@ class RAGService:
         cited = extract_citations(response.text, len(hits))
         refused = REFUSAL_TEXT.lower() in response.text.lower()
 
-        # AN UNCITED ANSWER IS A WARNING SIGN, logged rather than silently
-        # accepted. If the model produced prose with no [n] markers, it may
-        # have answered from general knowledge despite the instructions —
-        # exactly the failure mode to watch for as prompts and models change.
-        if not cited and not refused:
-            logger.warning(
-                "LLM answered with no citations for a question with %s sources",
-                len(hits),
-            )
-
         if response.was_truncated:
             logger.warning("LLM answer hit max_tokens and was truncated")
+
+        # AN UNCITED ANSWER IS WITHHELD. Prose with no [n] markers may have
+        # come from general knowledge despite the instructions, and a
+        # technician cannot check it either way.
+        #
+        # This used to be logged and then returned with grounded=True, so the
+        # one answer nobody could verify looked exactly like a verified one.
+        # A blank reply took the same path and rendered as an empty answer.
+        if not cited and not refused:
+            logger.warning(
+                "LLM answered with no citations for a question with %s "
+                "sources; withholding it",
+                len(hits),
+            )
+            return Answer(
+                text=UNCITED_TEXT,
+                sources=hits,
+                cited_indices=set(),
+                usage=response,   # the call was made, so the cost is reported
+                grounded=False,
+            )
 
         return Answer(
             text=response.text,

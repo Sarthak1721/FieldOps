@@ -4,11 +4,10 @@
  * THE MOST IMPORTANT RENDERING DECISION IN THIS PROJECT IS ON THIS PAGE.
  *
  * `grounded: false` arrives as a 200 with an answer field, and it means the
- * system found nothing relevant enough and declined — the model was never
- * called at all, so the text is a constant rather than a generation. Render
- * that identically to a real answer and every safeguard behind it is wasted
- * at the last inch: the backend refused to guess, and the UI presented the
- * refusal as though it had not.
+ * system declined: nothing relevant enough was found, or the generated answer
+ * cited no page and was withheld. Render that identically to a real answer
+ * and every safeguard behind it is wasted at the last inch: the backend
+ * refused to guess, and the UI presented the refusal as though it had not.
  *
  * It also must not look like a FAILURE. Nothing went wrong. "The manuals do
  * not cover this" is a correct, useful answer, and a technician needs to be
@@ -152,8 +151,8 @@ function Answer({ response }: { response: AskResponse }) {
           {response.retrieved_count === 0
             ? 'Nothing in the indexed manuals was close enough to this question. Upload the relevant manual, or narrow to the right asset.'
             : `${response.retrieved_count} passage${
-                response.retrieved_count === 1 ? '' : 's'
-              } were retrieved but none answered the question.`}
+                response.retrieved_count === 1 ? ' was' : 's were'
+              } retrieved, but none could be cited in an answer.`}
         </p>
       </div>
     )
