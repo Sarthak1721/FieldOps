@@ -9,7 +9,7 @@ from functools import lru_cache
 from typing import Literal
 from urllib.parse import quote_plus
 
-from pydantic import SecretStr, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 #: The well-known development placeholder. Deliberately a module constant so
@@ -250,6 +250,17 @@ class Settings(BaseSettings):
     # irrelevant chunks measurably degrade answer quality — the model has to
     # work out what to ignore. Retrieval quality beats retrieval quantity.
     RAG_CONTEXT_CHUNKS: int = 5
+
+    # How similar a passage must be before it counts as evidence. When nothing
+    # reaches this, the LLM is never called and the user gets a refusal, so
+    # this one number is what separates "not in the manuals" from a guess.
+    #
+    # A SERVER SETTING, NOT A REQUEST FIELD. POST /ask used to accept it from
+    # the client, so anyone signed in could send 0 and switch the rule off.
+    #
+    # It belongs to the embedding model: 0.6 suits bge-small, where unrelated
+    # text still scores around 0.5. Change the model and choose it again.
+    RAG_MIN_SIMILARITY: float = Field(default=0.6, ge=0.0, le=1.0)
 
     @property
     def llm_enabled(self) -> bool:

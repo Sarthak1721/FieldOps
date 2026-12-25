@@ -43,7 +43,6 @@ async def ask(
     answer = await service.ask(
         payload.question,
         asset_id=payload.asset_id,
-        min_similarity=payload.min_similarity,
     )
 
     # Only the sources the model ACTUALLY cited become citations. Returning

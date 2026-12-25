@@ -179,7 +179,6 @@ class RAGService:
         question: str,
         *,
         asset_id: int | None = None,
-        min_similarity: float = 0.6,
     ) -> Answer:
         """Retrieve, then generate.
 
@@ -201,7 +200,7 @@ class RAGService:
             question,
             asset_id=asset_id,
             limit=self._settings.RAG_CONTEXT_CHUNKS,
-            min_similarity=min_similarity,
+            min_similarity=self._settings.RAG_MIN_SIMILARITY,
         )
 
         if not hits:

@@ -44,11 +44,7 @@ export interface AskResponse {
 export interface AskRequest {
   question: string
   asset_id?: number | null
-  min_similarity?: number
 }
-
-/** The backend's own floor, calibrated for BAAI/bge-small-en-v1.5. */
-export const DEFAULT_MIN_SIMILARITY = 0.6
 
 /** Matches the backend's Field(min_length=5, max_length=1000). */
 export const MIN_QUESTION_LENGTH = 5

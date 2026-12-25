@@ -1,7 +1,8 @@
 """POST /ask over HTTP: what a client may, and may not, influence.
 
 test_rag.py covers how an answer is built. This file covers the edge around
-it: what the server holds on to while it waits for the model.
+it — which knobs belong to the client, and what the server holds on to while
+it waits for the model.
 """
 
 import pytest
@@ -15,7 +16,7 @@ from app.repositories.manual import ManualRepository, SearchHit
 from app.services.llm import LLMResponse
 from app.services.manual import ManualService
 from app.services.rag import RAGService
-from tests.test_rag import FakeLLM, make_hit
+from tests.test_rag import FakeLLM, FakeManualService, make_hit
 
 pytestmark = pytest.mark.integration
 
@@ -43,6 +44,48 @@ class OneHitRepository(ManualRepository):
 
 def overrides(client: AsyncClient) -> dict:
     return client._transport.app.dependency_overrides
+
+
+@pytest.fixture
+def rag(technician_client: AsyncClient) -> tuple[FakeManualService, FakeLLM]:
+    """The real endpoint with search and the model replaced."""
+    manuals, llm = FakeManualService(), FakeLLM()
+    overrides(technician_client)[deps.get_rag_service] = lambda: RAGService(
+        manuals, llm, get_settings()
+    )
+    return manuals, llm
+
+
+# --- The similarity floor ---------------------------------------------------
+
+
+async def test_a_client_cannot_switch_off_the_refusal_rule(
+    technician_client: AsyncClient, rag: tuple[FakeManualService, FakeLLM]
+) -> None:
+    """REGRESSION TEST. `min_similarity` used to be a field on this request.
+
+    Sending 0 let every passage through, so the model was called with pages
+    that had nothing to do with the question — the one thing the README
+    promises never happens, and any signed-in user could do it.
+    """
+    _manuals, llm = rag
+
+    response = await technician_client.post(
+        "/api/v1/ask", json={**QUESTION, "min_similarity": 0}
+    )
+
+    assert response.status_code == 422
+    assert llm.calls == []
+
+
+async def test_the_floor_comes_from_the_server_settings(
+    technician_client: AsyncClient, rag: tuple[FakeManualService, FakeLLM]
+) -> None:
+    manuals, _llm = rag
+
+    await technician_client.post("/api/v1/ask", json=QUESTION)
+
+    assert manuals.search_calls[0]["min_similarity"] == 0.6
 
 
 # --- What is held while the model thinks ------------------------------------

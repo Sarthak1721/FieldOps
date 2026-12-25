@@ -23,17 +23,10 @@ class AskRequest(BaseModel):
             "is what makes the answer correct."
         ),
     )
-    min_similarity: float = Field(
-        default=0.6,
-        ge=0.0,
-        le=1.0,
-        description=(
-            "Passages below this are discarded. LOWERING THIS IS NOT A WAY "
-            "TO GET AN ANSWER — it is a way to get an answer built on "
-            "irrelevant context, which is how a confident, well-cited, wrong "
-            "answer happens."
-        ),
-    )
+    # NO min_similarity HERE, and there used to be one. The floor decides
+    # whether the model is called at all, so a client that can lower it can
+    # switch off the refusal. It is RAG_MIN_SIMILARITY in the server settings,
+    # and extra="forbid" turns an attempt to send it into a 422.
 
 
 class Citation(BaseModel):
