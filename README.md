@@ -18,6 +18,9 @@ citations they can walk over and verify.
 > and confidently. In a plant, a confident wrong answer about a thermal limit
 > is worse than no answer, so "I don't have that in the manuals" is a feature
 > rather than a failure.
+>
+> The same rule applies on the way out: an answer that cites no page is
+> withheld, not shown with a warning.
 
 ---
 
@@ -29,6 +32,7 @@ order:
 ```bash
 cp backend/.env.example backend/.env      # then set JWT_SECRET_KEY
 docker compose up -d --build
+docker compose exec api python seed.py    # first run only: demo users and assets
 ```
 
 | | |
@@ -36,6 +40,18 @@ docker compose up -d --build
 | Web | http://localhost:8080 |
 | API | http://localhost:8000/api/v1/health |
 | API docs | http://localhost:8000/docs |
+
+A new database has no users, and only an admin can create one, so the seed step
+is what lets you sign in:
+
+| Role | Email | Password |
+|---|---|---|
+| Admin | `admin@fieldops.dev` | `admin123` |
+| Supervisor | `supervisor@fieldops.dev` | `super123` |
+| Technician | `tech@fieldops.dev` | `tech1234` |
+
+These are demo accounts for a local database. `seed.py` refuses to run unless
+`ENVIRONMENT=local`.
 
 The answering feature needs an LLM key — set `LLM_PROVIDER` to `gemini` or
 `anthropic` in `backend/.env` and supply the matching key. **Without one the
@@ -55,7 +71,7 @@ a degraded feature, never a dead process.
 | Answers | Anthropic or Google Gemini, behind a `Protocol` so either is swappable |
 | Auth | JWT access + refresh with rotation, bcrypt, three roles |
 | Frontend | React 18, TypeScript strict, Vite, Tailwind v4, React Router 7, TanStack Query |
-| Tests | pytest (268) and Vitest (74) |
+| Tests | pytest (289) and Vitest (77) |
 | CI | GitHub Actions — lint, typecheck, tests, build, migration drift, secret scan |
 | Packaging | Multi-stage Docker, nginx, docker compose |
 
@@ -127,6 +143,7 @@ cp .env.example .env
 
 docker compose up -d db     # Postgres 16 + pgvector on host port 5433
 alembic upgrade head
+python seed.py              # first run only: demo users and assets
 uvicorn app.main:app --reload
 ```
 
@@ -173,8 +190,9 @@ one whose compromises are stated.
 - **Manual ingestion uses `BackgroundTasks`** — same process, no retry, no
   durability. A restart mid-ingestion leaves a manual stuck, so startup marks
   those `failed` rather than re-queueing them: retrying work that died
-  *because of the file* would crash the parser on every boot forever. A real
-  queue is the correct answer.
+  *because of the file* would crash the parser on every boot forever.
+  Uploading the same file again retries it. A real queue is the correct
+  answer.
 - **Uploaded PDFs live on a Docker volume**, not object storage. Fine for one
   node; replicas cannot share a filesystem.
 - **Rate limiting is in-process**, so it is correct for one worker and
