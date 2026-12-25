@@ -13,13 +13,12 @@
 # runs one command instead of following a page of setup instructions that
 # drift out of date the week after they are written.
 #
-# TARGET: A SINGLE NODE. That choice is load-bearing for four deferred items.
-# Named volumes make local PDF storage durable, one API process makes the
-# in-memory rate limiter correct rather than approximate, and BackgroundTasks
-# only loses work on a restart you control. Move to multiple replicas and all
-# three become bugs — object storage, Redis and a real queue stop being
-# "later" and start being "before you deploy". The reasons are recorded in
-# the code where each shortcut lives.
+# TARGET: A SINGLE NODE. That choice is load-bearing for two deferred items.
+# Named volumes let the API and the worker share the uploaded PDFs, and one
+# API process makes the in-memory rate limiters correct rather than
+# approximate. Move to multiple replicas and both become bugs — object
+# storage and Redis stop being "later" and start being "before you deploy".
+# The reasons are recorded in the code where each shortcut lives.
 # ---------------------------------------------------------------------------
 
 services:
@@ -118,6 +117,45 @@ services:
     command: >
       sh -c "alembic upgrade head &&
              exec uvicorn app.main:app --host 0.0.0.0 --port 8000"
+
+  worker:
+    # The same image as the API with a different command. It reads and indexes
+    # uploaded manuals, so that work never slows down a web request. See
+    # backend/app/worker.py.
+    build:
+      context: ./backend
+    container_name: fieldops-worker
+    restart: unless-stopped
+
+    env_file:
+      - ./backend/.env
+
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: 5432
+
+    volumes:
+      # THE SAME VOLUME AS THE API, which writes the PDFs this reads. With a
+      # volume of its own every manual would fail with "Stored file is
+      # missing", and nothing in the API would look wrong.
+      - fieldops_manuals:/app/storage
+
+    depends_on:
+      api:
+        # Healthy, not merely started: the API applies the migrations, and the
+        # worker has nothing to read until the tables exist.
+        condition: service_healthy
+
+    command: ["python", "-m", "app.worker"]
+
+    healthcheck:
+      # The image's own check asks a web server on port 8000. There is none in
+      # this container, so it would report a working worker as unhealthy.
+      disable: true
+
+    # Asked to stop, it finishes the manual it is on. The default 10 seconds
+    # is too short for a long one, and being killed halfway marks it failed.
+    stop_grace_period: 60s
 
   web:
     build:
