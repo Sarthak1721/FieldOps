@@ -45,6 +45,17 @@ export function useManuals(assetId: number) {
   })
 }
 
+/**
+ * The list as it should look right after an upload is accepted.
+ *
+ * REPLACES a row with the same id rather than always adding one. Uploading a
+ * failed manual again retries the SAME manual, so blindly prepending showed it
+ * twice, once "Queued" and once "Failed", until the next poll.
+ */
+export function withUploaded(previous: Manual[] | undefined, manual: Manual): Manual[] {
+  return [manual, ...(previous ?? []).filter((existing) => existing.id !== manual.id)]
+}
+
 export function useUploadManual(assetId: number) {
   const queryClient = useQueryClient()
 
@@ -57,7 +68,7 @@ export function useUploadManual(assetId: number) {
       // it is exactly what the server just told us — and it starts the poll,
       // because the list now contains a non-terminal status.
       queryClient.setQueryData<Manual[]>(manualKeys.forAsset(assetId), (previous) =>
-        previous ? [manual, ...previous] : [manual],
+        withUploaded(previous, manual),
       )
     },
   })

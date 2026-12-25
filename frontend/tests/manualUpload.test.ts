@@ -10,7 +10,8 @@
 import { describe, expect, it } from 'vitest'
 
 import { formatBytes, validateUploadFile } from '../src/features/manuals/api'
-import { MAX_UPLOAD_BYTES } from '../src/features/manuals/types'
+import { withUploaded } from '../src/features/manuals/queries'
+import { MAX_UPLOAD_BYTES, type Manual } from '../src/features/manuals/types'
 
 /** A File of a given size without allocating the bytes. */
 function fakeFile(name: string, size: number): File {
@@ -71,6 +72,44 @@ describe('validateUploadFile', () => {
     // content — but a check that can be fooled by its own test case is not
     // worth having.
     expect(validateUploadFile(fakeFile('report.pdf.exe', 1_000))).toMatch(/PDF/)
+  })
+})
+
+describe('withUploaded', () => {
+  const manual = (id: number, status: Manual['status']): Manual => ({
+    id,
+    asset_id: 1,
+    title: `Manual ${id}`,
+    original_filename: 'manual.pdf',
+    byte_size: 1_000,
+    page_count: null,
+    status,
+    error_message: null,
+    created_at: '2026-08-10T00:00:00Z',
+  })
+
+  it('puts a new manual first', () => {
+    const list = withUploaded([manual(1, 'ready')], manual(2, 'pending'))
+
+    expect(list.map((m) => m.id)).toEqual([2, 1])
+  })
+
+  it('replaces a failed manual that is being retried', () => {
+    // A retry comes back with the SAME id. Prepending it showed one manual as
+    // both "Queued" and "Failed" until the next poll.
+    const list = withUploaded(
+      [manual(2, 'ready'), manual(1, 'failed')],
+      manual(1, 'pending'),
+    )
+
+    expect(list.map((m) => [m.id, m.status])).toEqual([
+      [1, 'pending'],
+      [2, 'ready'],
+    ])
+  })
+
+  it('starts a list when none is cached yet', () => {
+    expect(withUploaded(undefined, manual(1, 'pending'))).toHaveLength(1)
   })
 })
 
