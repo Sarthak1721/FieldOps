@@ -26,8 +26,8 @@ citations they can walk over and verify.
 
 ## Run it
 
-One command brings up Postgres, the API and the frontend, health-gated in
-order:
+One command brings up Postgres, the API, the worker that indexes manuals and
+the frontend, health-gated in order:
 
 ```bash
 cp backend/.env.example backend/.env      # then set JWT_SECRET_KEY
@@ -58,6 +58,9 @@ The answering feature needs an LLM key — set `LLM_PROVIDER` to `gemini` or
 app runs normally and `/ask` returns 503:** a missing optional integration is
 a degraded feature, never a dead process.
 
+Every question is a paid LLM call, so each person may ask 10 a minute and 200
+a day. `ASK_LIMIT_PER_MINUTE` and `ASK_LIMIT_PER_DAY` change that.
+
 ---
 
 ## Stack
@@ -69,9 +72,10 @@ a degraded feature, never a dead process.
 | Vectors | pgvector with an HNSW index, cosine distance |
 | Embeddings | fastembed / ONNX, `BAAI/bge-small-en-v1.5`, 384 dimensions |
 | Answers | Anthropic or Google Gemini, behind a `Protocol` so either is swappable |
+| Background work | One worker process, with a PostgreSQL table as its queue |
 | Auth | JWT access + refresh with rotation, bcrypt, three roles |
 | Frontend | React 18, TypeScript strict, Vite, Tailwind v4, React Router 7, TanStack Query |
-| Tests | pytest (289) and Vitest (77) |
+| Tests | pytest (304) and Vitest (79) |
 | CI | GitHub Actions — lint, typecheck, tests, build, migration drift, secret scan |
 | Packaging | Multi-stage Docker, nginx, docker compose |
 
@@ -123,6 +127,7 @@ the reasoning lives:
 |---|---|
 | `backend/app/services/rag.py` | The refusal path, and the system/user prompt split as a security boundary |
 | `backend/app/repositories/manual.py` | The vector query — why the operator must match the index, why the similarity floor is applied after the limit |
+| `backend/app/worker.py` | A durable queue without Redis or Celery, and how a dead worker is noticed |
 | `backend/app/core/security.py` | bcrypt's 72-byte limit, JWT type claims as an authorization boundary |
 | `frontend/src/lib/apiClient.ts` | Single-flight token refresh, and the stampede it prevents |
 | `frontend/src/lib/redirect.ts` | Open-redirect handling, including the protocol-relative and control-character bypasses |
@@ -146,6 +151,14 @@ alembic upgrade head
 python seed.py              # first run only: demo users and assets
 uvicorn app.main:app --reload
 ```
+
+```bash
+# in a second terminal, with the same virtual environment active
+cd backend
+python -m app.worker        # indexes uploaded manuals
+```
+
+Without the worker, uploads are accepted but stay "Queued".
 
 ```bash
 cd frontend
@@ -187,19 +200,19 @@ Deliberate, with the reasoning recorded where each shortcut lives. Listed
 because a system whose compromises are undocumented is harder to trust than
 one whose compromises are stated.
 
-- **Manual ingestion uses `BackgroundTasks`** — same process, no retry, no
-  durability. A restart mid-ingestion leaves a manual stuck, so startup marks
-  those `failed` rather than re-queueing them: retrying work that died
-  *because of the file* would crash the parser on every boot forever.
-  Uploading the same file again retries it. A real queue is the correct
-  answer.
+- **One manual is indexed at a time.** Uploads wait their turn and survive a
+  restart. One that was half done when the worker died is marked `failed`
+  rather than re-queued: retrying work that died *because of the file* would
+  crash the parser on every boot forever. Uploading the same file again
+  retries it.
 - **Uploaded PDFs live on a Docker volume**, not object storage. Fine for one
   node; replicas cannot share a filesystem.
-- **Rate limiting is in-process**, so it is correct for one worker and
-  approximate for several. Redis is the fix.
-- **The embedding model downloads on first use**, so a fresh container needs
-  network at startup. Baking it into the image is an image-size trade-off not
-  yet made.
+- **Rate limiting is in-process**, for sign-ins and for questions alike. It is
+  correct for one API process, approximate for several, and starts again from
+  zero on a restart. Redis is the fix.
+- **The embedding model downloads on first use**, once in the API and once in
+  the worker, so a fresh container needs network at startup. Baking it into
+  the image is an image-size trade-off not yet made.
 - **There is no manual delete endpoint.**
 - **Route guards are not security.** They control what renders;
   `require_role` on the backend is the enforcement.
