@@ -5,6 +5,7 @@ every test in this directory and below — no imports needed.
 """
 
 import asyncio
+import os
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
@@ -55,7 +56,12 @@ TEST_ENVIRONMENT = {
     "API_V1_PREFIX": "/api/v1",
     # Real credentials from docker-compose, but a DIFFERENT database.
     "POSTGRES_USER": "fieldops",
-    "POSTGRES_PASSWORD": "fieldops_dev_password",
+    # The one value read from outside when it is set. CI starts Postgres with
+    # its own password, so hardcoding the docker-compose one here made every
+    # test that touches the database fail in CI while passing on a laptop.
+    "POSTGRES_PASSWORD": os.environ.get(
+        "POSTGRES_PASSWORD", "fieldops_dev_password"
+    ),
     "POSTGRES_HOST": "127.0.0.1",
     "POSTGRES_PORT": "5433",
     "POSTGRES_DB": "fieldops_test",
