@@ -12,7 +12,6 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -68,10 +67,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [isLoading, setIsLoading] = useState(hasSession())
 
-  // A ref, not state: this guards an effect and must not itself cause a
-  // re-render. Setting state here would re-run the effect that set it.
-  const bootstrapped = useRef(false)
-
   const signOutLocally = useCallback(() => {
     clearTokens()
     setUser(null)
@@ -84,11 +79,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
    * survives is the refresh token — so "am I still signed in?" is answered
    * by asking the server, not by reading storage. That round trip is the
    * cost of not putting the access token in localStorage.
+   *
+   * THERE IS NO "RUN ONLY ONCE" GUARD, AND ADDING ONE IS A BUG. There used to
+   * be a ref here that made the second run return early. In development
+   * StrictMode mounts, unmounts and mounts again: the unmount cancelled the
+   * first run, the guard skipped the second, and nobody was left to clear
+   * `isLoading`. Every reload under `npm run dev` spun forever, while the
+   * production build, which mounts once, was fine.
+   *
+   * Running twice is safe. The cancelled run's answer is ignored, and both
+   * runs share one token refresh, because the API client is single-flight.
    */
   useEffect(() => {
-    if (bootstrapped.current) return
-    bootstrapped.current = true
-
     if (!hasSession()) {
       setIsLoading(false)
       return
