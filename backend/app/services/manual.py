@@ -313,6 +313,22 @@ class ManualService:
             min_similarity=min_similarity,
         )
 
+    async def release_connection(self) -> None:
+        """Give this request's database connection back to the pool.
+
+        For a caller about to wait on something slow that is not the database.
+        A session keeps its connection from its first query until the
+        transaction ends, so without this a request waiting ten seconds for an
+        LLM also keeps one of the pool's connections busy for ten seconds.
+
+        COMMIT, NOT ROLLBACK, although nothing was written. Both return the
+        connection. But rollback also expires every object the session has
+        loaded, including the signed-in user, and reading an expired attribute
+        needs a query that async code cannot run on attribute access. The
+        session stays usable: another query simply takes a new connection.
+        """
+        await self._session.commit()
+
     async def get(self, manual_id: int) -> Manual:
         manual = await self._repository.get_by_id(manual_id)
         if manual is None:

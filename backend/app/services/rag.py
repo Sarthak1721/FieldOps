@@ -215,6 +215,12 @@ class RAGService:
                 grounded=False,
             )
 
+        # NOTHING BELOW NEEDS THE DATABASE, and the next line is the slowest
+        # thing this application does. Holding the connection through it meant
+        # fifteen people waiting for answers used up the whole pool, and even
+        # the asset list had to wait for the model.
+        await self._manuals.release_connection()
+
         response = await self._llm.complete(
             system=SYSTEM_PROMPT,
             user=build_user_message(question, hits),

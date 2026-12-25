@@ -74,6 +74,9 @@ class FakeManualService:
         self.search_calls.append({"query": query, **kwargs})
         return self.hits
 
+    async def release_connection(self) -> None:
+        """Nothing to give back. See test_ask_api.py for the real one."""
+
 
 @pytest.fixture
 def settings() -> Settings:
