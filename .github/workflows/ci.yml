@@ -183,8 +183,14 @@ jobs:
         # the value of a cheap check. Two commits sharing a subject makes
         # `git log --oneline` ambiguous at precisely the moment this project's
         # convention is "revert the implicated commit".
+        #
+        # ONE HISTORICAL PAIR IS EXEMPT. a53e9da (backend) and fc56bef
+        # (frontend) already shared a subject when this step first ran.
+        # Rewording either means rewriting every later commit on main, so the
+        # pair is listed here instead. Any new duplicate still fails.
         run: |
-          dupes=$(git log --format=%s | sort | uniq -d)
+          known='feat: add grounded question answering with citations'
+          dupes=$(git log --format=%s | sort | uniq -d | grep -vxF "$known" || true)
           if [ -n "$dupes" ]; then
             echo "::error::Duplicate commit subjects:"
             echo "$dupes"

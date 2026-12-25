@@ -18,6 +18,7 @@ from app.repositories.manual import SearchHit
 from app.services.llm import LLMResponse
 from app.services.rag import (
     REFUSAL_TEXT,
+    UNCITED_TEXT,
     RAGService,
     build_context,
     build_user_message,
@@ -44,7 +45,12 @@ class FakeLLM:
         self.calls: list[dict[str, object]] = []
 
     async def complete(
-        self, *, system: str, user: str, max_tokens: int, temperature: float
+        self,
+        *,
+        system: str,
+        user: str,
+        max_tokens: int,
+        temperature: float | None,
     ) -> LLMResponse:
         self.calls.append(
             {
@@ -148,16 +154,17 @@ async def test_instructions_go_in_system_and_documents_in_user() -> None:
     assert "<excerpt" not in call["system"]
 
 
-async def test_temperature_is_zero_for_grounded_answers(
+async def test_no_temperature_is_requested_by_default(
     settings: Settings,
 ) -> None:
-    """Variation in a maintenance instruction is not creativity — it is two
-    technicians getting different answers from the same manual."""
+    """REGRESSION TEST. This used to assert 0.0, and passed for weeks while
+    the default Claude model rejected that value on every single request. See
+    test_llm_requests.py for what reaches the provider."""
     service, _manuals, llm = build(settings=settings)
 
     await service.ask("Why is it hot?")
 
-    assert llm.calls[0]["temperature"] == 0.0
+    assert llm.calls[0]["temperature"] is None
 
 
 # --- The refusal path -------------------------------------------------------
@@ -199,6 +206,42 @@ async def test_a_model_refusal_is_marked_ungrounded() -> None:
     answer = await service.ask("What is the tax rate?")
 
     assert answer.grounded is False
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        "Usually a worn seal. Replace it and restart the pump.",
+        "Usually a worn seal [9].",
+        "",
+    ],
+    ids=["no citation", "only an invented citation", "blank"],
+)
+async def test_an_answer_with_no_real_citation_is_withheld(reply: str) -> None:
+    """REGRESSION TEST for the least visible bug here.
+
+    These came back as `grounded=True`, so prose nobody could check was shown
+    exactly like a verified answer, and a blank reply as an empty one. The
+    text itself must not leak through either: labelling a guess "ungrounded"
+    and then printing it still puts it in front of a technician.
+    """
+    service, *_ = build(reply=reply)
+
+    answer = await service.ask("Why is it hot?")
+
+    assert answer.grounded is False
+    assert answer.text == UNCITED_TEXT
+
+
+async def test_a_withheld_answer_still_reports_its_cost_and_sources() -> None:
+    """The model WAS called, unlike the empty-retrieval refusal, so the tokens
+    were spent and the retrieved passages are still worth auditing."""
+    service, *_ = build(reply="No citation here.")
+
+    answer = await service.ask("Why is it hot?")
+
+    assert answer.usage.output_tokens == 20
+    assert len(answer.sources) == 1
 
 
 # --- Citations --------------------------------------------------------------

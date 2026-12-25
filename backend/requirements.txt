@@ -43,7 +43,7 @@ bcrypt==4.2.1                # password hashing. Used DIRECTLY rather than
                              # through passlib: passlib 1.7.4 is unmaintained
                              # and emits errors against bcrypt 4.x, and the
                              # direct API is two functions.
-PyJWT==2.10.1                # JWT encode/decode. Chosen over python-jose,
+PyJWT==2.15.1                # JWT encode/decode. Chosen over python-jose,
                              # which is less actively maintained and has had
                              # CVEs. Crypto libraries are the last place to
                              # tolerate a stale dependency.
@@ -51,8 +51,11 @@ email-validator==2.2.0       # backs pydantic's EmailStr
 
 # --- Phase 6: retrieval ----------------------------------------------------
 pgvector==0.3.6              # SQLAlchemy Vector column type + distance ops
-pypdf==5.1.0                 # PDF text extraction. Pure Python, no system
+pypdf==7.4.2                 # PDF text extraction. Pure Python, no system
                              # dependency, unlike pdfminer/poppler wrappers.
+                             # Keep this one current: it parses files people
+                             # upload, and most of its advisories are PDFs
+                             # crafted to hang or exhaust the parser.
 fastembed==0.8.0             # embeddings via ONNX Runtime. Chosen over
                              # sentence-transformers, which pulls ~2GB of
                              # PyTorch to produce the same 384 numbers.
@@ -65,7 +68,7 @@ anthropic==0.120.2           # Claude
 google-genai==2.16.0         # Gemini via Google AI Studio. The free tier
                              # covers Flash and Flash-Lite (Pro is paid) at
                              # 10 req/min and 250/day — ample for this.
-python-multipart==0.0.20     # multipart/form-data parsing. FastAPI requires
+python-multipart==0.0.32     # multipart/form-data parsing. FastAPI requires
                              # it for file uploads and errors without it.
 
 alembic==1.14.0              # schema migrations: versioned, reviewable,

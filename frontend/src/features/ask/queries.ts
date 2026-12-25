@@ -10,8 +10,6 @@ import type { AskRequest, AskResponse } from './types'
  * this fire on its own". A `useQuery` refetches on mount, on window focus and
  * on reconnect. Each of those would be another LLM call: money spent, and a
  * new answer appearing under a technician who was reading the previous one.
- * At temperature 0 the text would usually be identical, which makes the bug
- * intermittent rather than absent.
  *
  * Mutations run exactly when you call them. That is the property we need.
  */

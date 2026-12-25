@@ -25,9 +25,10 @@ export interface AskResponse {
   /**
    * FALSE MEANS THE SYSTEM DECLINED, AND IT ARRIVES AS A 200.
    *
-   * No manual passage was relevant enough, so nothing was asked of the model
-   * at all — the refusal text is a constant, not a generation. That is a
-   * success: the system looked, found nothing, and said so.
+   * Either no manual passage was relevant enough, or the generated answer
+   * cited none and was withheld. The text is a constant from the server, not a
+   * generation. That is a success: the system looked, found nothing it could
+   * stand behind, and said so.
    *
    * A client that renders this identically to an answer throws away the
    * property the entire retrieval architecture exists to provide. It must

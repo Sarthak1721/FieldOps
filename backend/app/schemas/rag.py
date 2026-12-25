@@ -61,9 +61,10 @@ class AskResponse(BaseModel):
 
     grounded: bool = Field(
         description=(
-            "False when no manual passage was relevant enough and the "
-            "system declined to answer. A client should present that "
-            "differently from an answer — it is a refusal, not a result."
+            "False when no manual passage was relevant enough, or the "
+            "generated answer cited none, and the system declined to answer. "
+            "A client should present that differently from an answer — it is "
+            "a refusal, not a result."
         )
     )
 

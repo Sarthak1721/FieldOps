@@ -94,18 +94,29 @@ class ManualService:
         content_hash = hashlib.sha256(content).hexdigest()
         existing = await self._repository.get_by_hash(asset_id, content_hash)
         if existing is not None:
-            raise ConflictError(
-                f"This document is already attached to asset '{asset.tag}'.",
-                field="file",
+            # A FAILED MANUAL IS A RETRY, NOT A DUPLICATE.
+            #
+            # Failure messages tell people to upload the file again. Doing
+            # that used to land here and be refused as already attached, and
+            # with no delete endpoint that PDF was stuck for good.
+            if not await self._repository.claim_failed(existing.id):
+                raise ConflictError(
+                    f"This document is already attached to asset '{asset.tag}'.",
+                    field="file",
+                )
+            return await self._store_again(
+                existing,
+                filename=filename,
+                content=content,
+                title=title,
+                uploaded_by=uploaded_by,
             )
 
         # A UUID we generate, plus a fixed extension. THE CLIENT'S FILENAME
         # NEVER TOUCHES THE PATH. "../../../etc/passwd" and Windows reserved
         # names like CON are both defused by simply not using the input.
         stored_filename = f"{uuid.uuid4().hex}.pdf"
-        destination = Path(self._settings.UPLOAD_DIR)
-        destination.mkdir(parents=True, exist_ok=True)
-        (destination / stored_filename).write_bytes(content)
+        self._write_file(stored_filename, content)
 
         manual = Manual(
             asset_id=asset_id,
@@ -125,6 +136,37 @@ class ManualService:
             "Stored manual id=%s asset=%s bytes=%s", manual.id, asset.tag, len(content)
         )
         return manual
+
+    async def _store_again(
+        self,
+        manual: Manual,
+        *,
+        filename: str,
+        content: bytes,
+        title: str | None,
+        uploaded_by: User,
+    ) -> Manual:
+        """Reuse a failed manual's row for a second attempt.
+
+        The file is written again even though its hash matches: the stored
+        copy may be the thing that went missing. A FAILED manual has no chunks
+        to clear, because process() commits them together with READY.
+        """
+        self._write_file(manual.stored_filename, content)
+
+        manual.title = title or manual.title
+        manual.original_filename = filename[:255]
+        manual.uploaded_by_id = uploaded_by.id
+        await self._session.commit()
+        await self._session.refresh(manual)
+
+        logger.info("Retrying failed manual id=%s", manual.id)
+        return manual
+
+    def _write_file(self, stored_filename: str, content: bytes) -> None:
+        destination = Path(self._settings.UPLOAD_DIR)
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / stored_filename).write_bytes(content)
 
     # --- Processing ---------------------------------------------------------
 

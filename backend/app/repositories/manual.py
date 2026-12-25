@@ -98,7 +98,7 @@ class ManualRepository:
         retry work that may have died BECAUSE of the file — a malformed PDF
         that crashes the parser would then crash it on every boot, forever.
         Failing visibly puts a human in the loop, and re-uploading is one
-        click.
+        click — see claim_failed below, which is what makes that true.
         """
         result = await self._session.execute(
             update(Manual)
@@ -106,6 +106,21 @@ class ManualRepository:
             .values(status=ManualStatus.FAILED, error_message=message)
         )
         return result.rowcount or 0
+
+    async def claim_failed(self, manual_id: int) -> bool:
+        """Move one FAILED manual back to PENDING. False if it was not failed.
+
+        ONE CONDITIONAL UPDATE, not a read followed by a write. Two people
+        retrying the same file at once would both read "failed" and both queue
+        it, and the manual would end up with every chunk stored twice. Here
+        the database lets exactly one of them through.
+        """
+        result = await self._session.execute(
+            update(Manual)
+            .where(Manual.id == manual_id, Manual.status == ManualStatus.FAILED)
+            .values(status=ManualStatus.PENDING, error_message=None)
+        )
+        return bool(result.rowcount)
 
     # --- The search ---------------------------------------------------------
 
