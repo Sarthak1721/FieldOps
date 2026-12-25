@@ -213,26 +213,31 @@ class Settings(BaseSettings):
     # model does.
     #
     # So the default is an alias that cannot rot. For PRODUCTION, pin a
-    # specific version: at temperature 0 you want a fixed model, or answers
-    # drift under you when the alias moves. That is a deliberate choice made
-    # per deployment, with a calendar reminder to revisit it — not a default.
+    # specific version, or answers drift under you when the alias moves. That
+    # is a deliberate choice made per deployment, with a calendar reminder to
+    # revisit it — not a default.
     #
     # Flash, not Pro: Google's free tier covers Flash and Flash-Lite only.
     # models.list() is NOT authoritative about usability — a retired model
     # still appears there and still 404s on use.
     GEMINI_MODEL: str = "gemini-flash-latest"
 
-    # Hard ceiling on the ANSWER, not the prompt. Bounds cost per request and
+    # Hard ceiling on the OUTPUT, not the prompt. Bounds cost per request and
     # stops a pathological generation running for minutes.
-    LLM_MAX_TOKENS: int = 1024
-
-    # 0.0 = as deterministic as the model gets.
     #
-    # For a grounded question-answering system this is the right end of the
-    # dial. Temperature adds variation, and variation in a maintenance answer
-    # is not creativity — it is two technicians getting different instructions
-    # from the same manual.
-    LLM_TEMPERATURE: float = 0.0
+    # Current models think before they answer, and that hidden thinking counts
+    # against this number. At 1024 a hard question could spend the whole budget
+    # thinking and return a cut-off answer, or none. Unused tokens cost nothing.
+    LLM_MAX_TOKENS: int = 4096
+
+    # None = do not send a temperature at all, which is what current models
+    # need. Claude Sonnet 5 answers any non-default value with a 400, and
+    # Gemini's newer Flash models ignore it and are due to reject it too.
+    #
+    # This used to be 0.0, for repeatable answers. With the default Claude
+    # model that made EVERY question fail, and the 503 blamed an outage.
+    # Set a number only when pinning an older model that still accepts one.
+    LLM_TEMPERATURE: float | None = None
 
     # Seconds. An LLM call is the slowest thing this application does, and
     # without a timeout a hung provider holds a request — and a database

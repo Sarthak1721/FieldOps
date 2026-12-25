@@ -44,7 +44,12 @@ class FakeLLM:
         self.calls: list[dict[str, object]] = []
 
     async def complete(
-        self, *, system: str, user: str, max_tokens: int, temperature: float
+        self,
+        *,
+        system: str,
+        user: str,
+        max_tokens: int,
+        temperature: float | None,
     ) -> LLMResponse:
         self.calls.append(
             {
@@ -148,16 +153,17 @@ async def test_instructions_go_in_system_and_documents_in_user() -> None:
     assert "<excerpt" not in call["system"]
 
 
-async def test_temperature_is_zero_for_grounded_answers(
+async def test_no_temperature_is_requested_by_default(
     settings: Settings,
 ) -> None:
-    """Variation in a maintenance instruction is not creativity — it is two
-    technicians getting different answers from the same manual."""
+    """REGRESSION TEST. This used to assert 0.0, and passed for weeks while
+    the default Claude model rejected that value on every single request. See
+    test_llm_requests.py for what reaches the provider."""
     service, _manuals, llm = build(settings=settings)
 
     await service.ask("Why is it hot?")
 
-    assert llm.calls[0]["temperature"] == 0.0
+    assert llm.calls[0]["temperature"] is None
 
 
 # --- The refusal path -------------------------------------------------------

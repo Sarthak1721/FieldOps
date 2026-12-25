@@ -84,7 +84,12 @@ class LLMClient(Protocol):
     """
 
     async def complete(
-        self, *, system: str, user: str, max_tokens: int, temperature: float
+        self,
+        *,
+        system: str,
+        user: str,
+        max_tokens: int,
+        temperature: float | None,
     ) -> LLMResponse: ...
 
 
@@ -113,7 +118,12 @@ class AnthropicClient:
         )
 
     async def complete(
-        self, *, system: str, user: str, max_tokens: int, temperature: float
+        self,
+        *,
+        system: str,
+        user: str,
+        max_tokens: int,
+        temperature: float | None,
     ) -> LLMResponse:
         """Send one non-streaming completion.
 
@@ -125,13 +135,17 @@ class AnthropicClient:
         """
         from anthropic import APIError
 
+        # Left out entirely when unset, not sent as null. Current models
+        # answer a custom temperature with a 400 — see LLM_TEMPERATURE.
+        sampling = {} if temperature is None else {"temperature": temperature}
+
         try:
             message = await self._client.messages.create(
                 model=self._settings.ANTHROPIC_MODEL,
                 max_tokens=max_tokens,
-                temperature=temperature,
                 system=system,
                 messages=[{"role": "user", "content": user}],
+                **sampling,
             )
         except APIError as exc:
             # Log the detail, raise something the API layer can turn into a
@@ -187,15 +201,32 @@ class GeminiClient:
             raise LLMUnavailableError("GEMINI_API_KEY is not configured.")
 
         from google import genai
+        from google.genai import types
 
         self._settings = settings
         self._genai = genai
         self._client = genai.Client(
-            api_key=settings.GEMINI_API_KEY.get_secret_value()
+            api_key=settings.GEMINI_API_KEY.get_secret_value(),
+            # BOTH OF THESE ARE OFF BY DEFAULT IN THIS SDK, unlike Anthropic's.
+            # Without them LLM_TIMEOUT_SECONDS silently did nothing here: a
+            # hung provider held the request, and its database connection, for
+            # as long as it liked.
+            http_options=types.HttpOptions(
+                # MILLISECONDS, where Anthropic takes seconds.
+                timeout=int(settings.LLM_TIMEOUT_SECONDS * 1000),
+                # Three attempts in total, the same as max_retries=2 above.
+                # Covers 408, 429, 5xx, timeouts and refused connections.
+                retry_options=types.HttpRetryOptions(attempts=3, max_delay=8.0),
+            ),
         )
 
     async def complete(
-        self, *, system: str, user: str, max_tokens: int, temperature: float
+        self,
+        *,
+        system: str,
+        user: str,
+        max_tokens: int,
+        temperature: float | None,
     ) -> LLMResponse:
         """Send one non-streaming completion.
 
@@ -209,6 +240,7 @@ class GeminiClient:
         implementation would — Gemini would have needed its own injection
         story, and the two providers would behave differently under attack.
         """
+        import httpx
         from google.genai import types
         from google.genai.errors import APIError
 
@@ -219,10 +251,15 @@ class GeminiClient:
                 config=types.GenerateContentConfig(
                     system_instruction=system,
                     max_output_tokens=max_tokens,
+                    # The SDK drops None, so unset means not sent.
                     temperature=temperature,
                 ),
             )
-        except APIError as exc:
+        # TWO FAMILIES, because this SDK's APIError only covers a response with
+        # an error status. Never reaching Google at all — DNS, a refused
+        # connection, a timeout — surfaces as a raw httpx error, which used to
+        # skip this handler and come back as a 500.
+        except (APIError, httpx.HTTPError) as exc:
             logger.exception("Gemini request failed")
             raise LLMUnavailableError(
                 "The answer service is temporarily unavailable."
