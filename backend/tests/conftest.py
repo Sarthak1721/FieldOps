@@ -27,6 +27,9 @@ from app.core.security import hash_password
 from app.factory import create_app
 from app.models.user import User, UserRole
 
+# Imported for the fixture, which every test can then ask for by its name.
+from tests.race import world  # noqa: F401
+
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
 # ---------------------------------------------------------------------------
