@@ -243,7 +243,7 @@ jobs:
           # enough to have near-zero false positives, and the only check that
           # would catch a key pasted into a comment, a fixture or a test.
           shapes=$(git ls-files -z | xargs -0 grep -nE \
-            'AIza[0-9A-Za-z_-]{30,}|sk-ant-[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{30,}|AKIA[0-9A-Z]{16}' \
+            'AIza[0-9A-Za-z_-]{30,}|sk-ant-[0-9A-Za-z_-]{20,}|ghp_[0-9A-Za-z]{30,}|AKIA[0-9A-Z]{16}|fieldops_[0-9A-Za-z_-]{40,}' \
             || true)
 
           # (b) ASSIGNMENTS IN ENV-SHAPED FILES ONLY — the only place a value

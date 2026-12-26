@@ -12,6 +12,7 @@ does not know about.
 That failure is silent and destructive. This file is the guard against it.
 """
 
+from app.models.alert import AlertKey
 from app.models.guide import Guide, GuideChunk, GuideStatus
 from app.models.incident import Incident, IncidentSeverity, IncidentStatus
 from app.models.service import (
@@ -27,6 +28,7 @@ from app.models.user import User, UserRole
 # flagging these imports as unused — they exist for their side effect
 # (registering the mapping) as much as for re-export.
 __all__ = [
+    "AlertKey",
     "Guide",
     "GuideChunk",
     "GuideStatus",

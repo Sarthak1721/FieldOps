@@ -30,12 +30,14 @@ from app.core.exceptions import (
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.db.session import get_db
 from app.models.user import User, UserRole
+from app.repositories.alert import AlertRepository
 from app.repositories.guide import GuideRepository
 from app.repositories.incident import IncidentRepository
 from app.repositories.service import ServiceRepository
 from app.repositories.token import RevokedTokenRepository
 from app.repositories.user import UserRepository
 from app.schemas.sorting import ServiceSortField, SortOrder
+from app.services.alert import AlertService
 from app.services.auth import AuthService
 from app.services.catalog import ServiceCatalog
 from app.services.embedding import get_embedding_model
@@ -93,6 +95,21 @@ def get_incident_service(
 
 
 IncidentServiceDep = Annotated[IncidentService, Depends(get_incident_service)]
+
+
+def get_alert_repository(session: DbSession) -> AlertRepository:
+    return AlertRepository(session)
+
+
+def get_alert_service(
+    repository: Annotated[AlertRepository, Depends(get_alert_repository)],
+    services: Annotated[ServiceRepository, Depends(get_service_repository)],
+    session: DbSession,
+) -> AlertService:
+    return AlertService(repository, services, session)
+
+
+AlertServiceDep = Annotated[AlertService, Depends(get_alert_service)]
 
 #: Routes occasionally need settings directly (upload size limits).
 SettingsDep = Annotated[Settings, Depends(get_settings)]
