@@ -112,6 +112,7 @@ it('is one click away from the service it belongs to', async () => {
     'GET /services/1': () => [200, CHECKOUT],
     'GET /incidents': () => [200, { items: [], total: 0, limit: 10, offset: 0 }],
     'GET /services/1/guides': () => [200, [GUIDE]],
+    'GET /services/1/alert-key': () => [200, null],
   })
 
   const guides = (await screen.findByRole('heading', { name: 'Guides' })).closest('section')!

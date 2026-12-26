@@ -31,7 +31,7 @@ import {
 } from './tokens'
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000'
-const API_PREFIX = '/api/v1'
+export const API_URL = `${BASE_URL}/api/v1`
 
 /** The backend's error envelope, identical on every endpoint. */
 export interface ApiErrorBody {
@@ -128,7 +128,7 @@ async function refreshAccessToken(): Promise<string> {
   }
 
   refreshInFlight = (async () => {
-    const response = await fetch(`${BASE_URL}${API_PREFIX}/auth/refresh`, {
+    const response = await fetch(`${API_URL}/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
@@ -202,7 +202,7 @@ export async function request<T>(
     requestHeaders.set('Content-Type', 'application/json')
   }
 
-  const response = await fetch(`${BASE_URL}${API_PREFIX}${path}`, {
+  const response = await fetch(`${API_URL}${path}`, {
     ...rest,
     headers: requestHeaders,
     body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),

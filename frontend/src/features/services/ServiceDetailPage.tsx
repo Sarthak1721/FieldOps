@@ -19,6 +19,7 @@ import {
   Spinner,
 } from '../../components/Feedback'
 import { Pagination } from '../../components/Pagination'
+import { AlertsPanel } from '../alerts/AlertsPanel'
 import { useAuth } from '../auth/AuthContext'
 import { GuidesPanel } from '../guides/GuidesPanel'
 import { IncidentRows } from '../incidents/IncidentRows'
@@ -105,6 +106,8 @@ export default function ServiceDetailPage() {
       )}
 
       <IncidentHistory service={record} />
+      {/* Nothing can go wrong with a retired service, so no alert is accepted. */}
+      {record.status !== 'retired' && <AlertsPanel service={record} canEdit={canEdit} />}
       <GuidesPanel serviceId={record.id} canUpload={canEdit} />
       {canEdit && <ManageService service={record} />}
     </div>
