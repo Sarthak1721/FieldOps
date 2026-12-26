@@ -116,6 +116,7 @@ export const OUTAGE: Incident = {
   service: { id: 1, slug: 'checkout-api', name: 'Checkout API', status: 'down' },
   opened_at: '2026-01-05T04:00:00Z',
   opened_by: { id: 2, full_name: 'Asha Rao' },
+  alert_stopped_at: null,
   acknowledged_at: null,
   acknowledged_by: null,
   resolved_at: null,

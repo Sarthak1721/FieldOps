@@ -201,6 +201,10 @@ class IncidentService:
         if not resolved:
             await self._session.commit()   # nothing changed; lets go of the lock
             incident = await self.get(incident_id)
+            if incident.resolved_by is None:
+                raise ConflictError(
+                    "The alert has stopped, so this has already closed by itself."
+                )
             raise ConflictError(
                 f"{incident.resolved_by.full_name} has already resolved this."
             )

@@ -37,6 +37,9 @@ KEY_PREFIX = "fieldops_"
 #: same problem as a hundred, and nobody reads the list that far.
 MAX_ALERTS = 100
 
+#: What stands where a person would have written what fixed it.
+CLOSED_BY_ITSELF = "The alert stopped by itself, before anybody picked it up."
+
 
 class AlertService:
     """Turns messages from a monitoring system into incidents.
@@ -47,12 +50,18 @@ class AlertService:
         10:00   crash looping: pod a           there is no incident, open one
         10:05   crash looping: pod a, pod b    there is one. It has two pods now
         14:05   crash looping: pod a, pod b    a reminder. Nothing is different
+        14:20   it is over                     close it, unless somebody has it
 
     So nothing is ever added up here. Every message is compared with what is
     known, and a message that arrives twice changes nothing the second time.
     That is not a detail: Alertmanager sends one again whenever it gets no
     answer, and a cluster of them would rather say something twice than not at
     all.
+
+    AN ALERT CAN CLOSE AN INCIDENT, BUT NOT TAKE IT AWAY FROM ANYBODY. If it
+    stops before somebody has looked, there is nothing left to do and nobody to
+    ask. If somebody is on it, they are the one who knows why it stopped, and
+    that is worth more than a tidy list.
 
     NO ALERT IS REFUSED BECAUSE IT LOOKS ODD. It would look just as odd every
     time it is sent again, so nobody would ever hear about the problem. A missing
@@ -125,6 +134,21 @@ class AlertService:
             outage.begin(service, incident.title)
 
         await self._repository.save(incident.id, _rows(message.alerts, now))
+        if message.status == "resolved" and not message.truncatedAlerts:
+            # ALL OF THEM, not only the ones in this message. An alert that
+            # stopped is mentioned once. If that one message was lost, it would
+            # keep firing here for ever.
+            await self._repository.end_all(incident.id, at=now)
+
+        stopped_at = await self._repository.stopped_at(incident.id)
+        incident.alert_stopped_at = stopped_at
+        # NOW, and not with the commit. Closing is a statement of its own, and the
+        # database only lets an incident end without a person if it already knows
+        # that the alert has stopped.
+        await self._incidents.flush()
+        if stopped_at is not None:
+            outcome = await self._stopped(service, incident, stopped_at)
+
         await self._session.commit()
         logger.info(
             "Alert for service=%s: incident id=%s %s, %s firing",
@@ -156,6 +180,19 @@ class AlertService:
         )
         await self._incidents.flush()   # gives it the id that the alerts need
         return incident
+
+    async def _stopped(
+        self, service: Service, incident: Incident, at: datetime
+    ) -> str:
+        """Nothing is firing any more."""
+        closed = await self._incidents.close_unless_taken(
+            incident.id, at=max(at, incident.opened_at), resolution=CLOSED_BY_ITSELF
+        )
+        if not closed:
+            return "stopped"
+        if incident.severity is IncidentSeverity.CRITICAL:
+            await outage.end_if_over(service, self._incidents)
+        return "closed"
 
     # --- Keys ---------------------------------------------------------------
 

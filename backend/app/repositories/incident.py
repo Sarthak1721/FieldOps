@@ -180,6 +180,26 @@ class IncidentRepository:
         )
         return bool(result.rowcount)
 
+    async def close_unless_taken(
+        self, incident_id: int, *, at: datetime, resolution: str
+    ) -> bool:
+        """End an incident that nobody has picked up. False if somebody has.
+
+        CONDITIONAL LIKE THE TWO ABOVE, and here it settles who comes first.
+        The alert stops in the same second in which somebody presses
+        "Acknowledge". Either they get it and it stays open for them, or it is
+        over and they are told so. It is never closed under their hands.
+        """
+        result = await self._session.execute(
+            update(Incident)
+            .where(Incident.id == incident_id, Incident.status == IncidentStatus.OPEN)
+            .values(
+                status=IncidentStatus.RESOLVED, resolved_at=at, resolution=resolution
+            )
+            .execution_options(synchronize_session=False)
+        )
+        return bool(result.rowcount)
+
     # --- Writes -------------------------------------------------------------
 
     def add(self, incident: Incident) -> Incident:

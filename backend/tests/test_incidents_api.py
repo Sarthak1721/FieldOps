@@ -676,7 +676,7 @@ async def test_the_lists_do_not_send_a_query_per_row(
     ("constraint", "values"),
     [
         ("acknowledged_has_owner", {"status": IncidentStatus.ACKNOWLEDGED}),
-        ("resolved_has_details", {"status": IncidentStatus.RESOLVED}),
+        ("resolved_by_person_or_alert", {"status": IncidentStatus.RESOLVED}),
         ("resolved_has_details", {"resolution": "Fixed, but not closed?"}),
     ],
 )

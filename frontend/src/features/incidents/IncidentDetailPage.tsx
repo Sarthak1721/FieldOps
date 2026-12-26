@@ -121,7 +121,8 @@ function NextSteps({ incident }: { incident: Incident }) {
 }
 
 function Timeline({ incident }: { incident: Incident }) {
-  const { opened_at, acknowledged_at, resolved_at } = incident
+  const { opened_at, alert_stopped_at, acknowledged_at, resolved_at } = incident
+  const { resolved_by } = incident
 
   return (
     <ol className="mt-3 border-l-2 border-slate-200 text-sm">
@@ -138,10 +139,19 @@ function Timeline({ incident }: { incident: Incident }) {
           after={durationBetween(opened_at, acknowledged_at)}
         />
       )}
+      {/* If nobody resolved it, then this IS how it ended, and the next step
+          says so. */}
+      {alert_stopped_at && !(resolved_at && !resolved_by) && (
+        <Step
+          at={alert_stopped_at}
+          what="The alert stopped"
+          after={durationBetween(opened_at, alert_stopped_at)}
+        />
+      )}
       {resolved_at && (
         <Step
           at={resolved_at}
-          what={`${incident.resolved_by?.full_name} resolved it`}
+          what={resolved_by ? `${resolved_by.full_name} resolved it` : 'It closed by itself'}
           after={durationBetween(opened_at, resolved_at)}
         >
           <p className="mt-2 rounded border border-emerald-200 bg-emerald-50 px-3 py-2 break-words whitespace-pre-wrap text-emerald-950">
@@ -200,6 +210,7 @@ function ResolveForm({ incident }: { incident: Incident }) {
       {/* REQUIRED, and it says why. Nobody wants to write this at 4 a.m., and
           it is the only part of the record that helps the next person. */}
       <p id="resolution-hint" className="mt-1 text-sm text-slate-500">
+        {incident.alert_stopped_at && 'The alert has stopped. '}
         Write it for whoever sees this problem next.
       </p>
       <textarea

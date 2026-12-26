@@ -16,6 +16,27 @@ function comeBackToTheTab() {
 const listed = { ...CHECKOUT, unresolved_incidents: 1 }
 
 describe('the home page', () => {
+  it('knows incidents that nobody opened and nobody resolved', async () => {
+    const alerted = { ...OUTAGE, opened_by: null }
+    const stopped = { ...TAKEN, id: 8, opened_by: null, alert_stopped_at: '2026-01-05T04:14:00Z' }
+    const over = {
+      ...stopped,
+      id: 9,
+      status: 'resolved',
+      acknowledged_by: null,
+      resolved_at: '2026-01-05T04:14:00Z',
+      resolution: 'The alert stopped by itself, before anybody picked it up.',
+    }
+    renderApp('/?state=all', {
+      'GET /incidents': () => [200, page([alerted, stopped, over])],
+      'GET /services': () => [200, page([listed])],
+    })
+
+    expect(await screen.findByText('Asha Rao is on it')).toBeInTheDocument()
+    expect(screen.getByText('The alert has stopped')).toBeInTheDocument()
+    expect(screen.getByText('Closed by itself')).toBeInTheDocument()
+  })
+
   it('answers "what is broken?" in its heading', async () => {
     renderApp('/', {
       'GET /incidents': () => [200, page([OUTAGE])],
@@ -141,6 +162,34 @@ describe('an incident', () => {
     })
 
     expect(await screen.findByText('An alert opened it')).toBeInTheDocument()
+  })
+
+  it('tells whoever is on it that the alert has stopped', async () => {
+    const stopped = { ...TAKEN, opened_by: null, alert_stopped_at: '2026-01-05T04:14:00Z' }
+    renderApp('/incidents/7', { 'GET /incidents/7': () => [200, stopped] })
+
+    expect(await screen.findByText('The alert stopped')).toHaveTextContent('after 14 min')
+    // It is still theirs, and still needs the one sentence that only they know.
+    expect(screen.getByLabelText('What fixed it?')).toHaveAccessibleDescription(
+      /^The alert has stopped\. Write it for/,
+    )
+  })
+
+  it('says that it closed by itself, and does not invent somebody', async () => {
+    const over = {
+      ...OUTAGE,
+      status: 'resolved',
+      opened_by: null,
+      alert_stopped_at: '2026-01-05T04:14:00Z',
+      resolved_at: '2026-01-05T04:14:00Z',
+      resolution: 'The alert stopped by itself, before anybody picked it up.',
+    }
+    renderApp('/incidents/7', { 'GET /incidents/7': () => [200, over] })
+
+    expect(await screen.findByText('It closed by itself')).toHaveTextContent('after 14 min')
+    // One ending, not two.
+    expect(screen.queryByText('The alert stopped')).toBeNull()
+    expect(screen.queryByText(/undefined/)).toBeNull()
   })
 
   it('can be asked about even if it has the shortest title there is', async () => {

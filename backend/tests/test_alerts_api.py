@@ -15,8 +15,9 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.exceptions import BusinessRuleError
 from app.models.alert import Alert, AlertKey
-from app.models.incident import Incident, IncidentSeverity
+from app.models.incident import Incident, IncidentSeverity, IncidentStatus
 from app.models.service import ServiceStatus
 from app.repositories.alert import AlertRepository
 from app.repositories.incident import IncidentRepository
@@ -100,8 +101,10 @@ def alert(
     }
 
 
-def message(*alerts: dict[str, Any], group: str | None = "pods") -> dict[str, Any]:
-    return {"alerts": list(alerts or [alert()]), "groupKey": group}
+def message(
+    *alerts: dict[str, Any], group: str | None = "pods", **more: object
+) -> dict[str, Any]:
+    return {"alerts": list(alerts or [alert()]), "groupKey": group, **more}
 
 
 class Monitoring:
@@ -317,6 +320,167 @@ async def test_the_end_of_something_unknown_is_not_an_incident(
     assert await db_session.scalar(select(func.count()).select_from(Incident)) == 0
 
 
+# --- When it stops ----------------------------------------------------------
+
+
+async def test_it_closes_by_itself_if_nobody_has_picked_it_up(
+    monitoring: Monitoring,
+) -> None:
+    opened = await monitoring.send(message(alert(severity="critical")))
+    assert await monitoring.service_status() == "down"
+    a_minute_ago = datetime.now(timezone.utc) - timedelta(minutes=1)
+    over = alert(severity="critical", status="resolved") | {
+        "startsAt": (a_minute_ago - timedelta(hours=1)).isoformat(),
+        "endsAt": a_minute_ago.isoformat(),
+    }
+
+    receipt = await monitoring.send(message(over, status="resolved"))
+
+    assert receipt == {"outcome": "closed", "incident_id": opened["incident_id"]}
+    incident = await monitoring.incident(opened["incident_id"])
+    assert incident["status"] == "resolved"
+    assert incident["resolved_by"] is None
+    assert incident["resolution"] == (
+        "The alert stopped by itself, before anybody picked it up."
+    )
+    assert await monitoring.service_status() == "healthy"
+
+
+async def test_the_end_is_when_the_alert_stopped_not_when_we_heard_of_it(
+    monitoring: Monitoring,
+) -> None:
+    """Alertmanager waits up to five minutes before it says that it is over.
+    Nobody wants those in the length of the outage."""
+    now = datetime.now(timezone.utc)
+    began, ended = now - timedelta(hours=2), now - timedelta(hours=1)
+    times = {"startsAt": began.isoformat(), "endsAt": ended.isoformat()}
+    opened = await monitoring.send(message(alert() | {"startsAt": times["startsAt"]}))
+
+    await monitoring.send(message(alert(status="resolved") | times, status="resolved"))
+
+    incident = await monitoring.incident(opened["incident_id"])
+    for name, moment in (
+        ("opened_at", began),
+        ("alert_stopped_at", ended),
+        ("resolved_at", ended),
+    ):
+        assert datetime.fromisoformat(incident[name].replace("Z", "+00:00")) == moment
+
+
+async def test_it_stays_open_for_somebody_who_is_on_it(
+    monitoring: Monitoring,
+) -> None:
+    """They may have restarted something a minute ago, and they are the only one
+    who can say what fixed it."""
+    opened = await monitoring.send(message(alert(severity="critical")))
+    incident_id = opened["incident_id"]
+    await monitoring.people.post(f"{INCIDENTS}/{incident_id}/acknowledge")
+
+    receipt = await monitoring.send(message(alert(status="resolved")))
+
+    # The labels differ in the severity, so the first alert is still firing.
+    assert receipt["outcome"] == "updated"
+    receipt = await monitoring.send(
+        message(alert(severity="critical", status="resolved"))
+    )
+    assert receipt == {"outcome": "stopped", "incident_id": incident_id}
+    incident = await monitoring.incident(incident_id)
+    assert incident["status"] == "acknowledged"
+    assert incident["alert_stopped_at"] is not None
+    # Not healthy yet. Whoever is on it says when it is.
+    assert await monitoring.service_status() == "down"
+    done = await resolve(monitoring.people, incident_id, "Gave it more memory.")
+    assert done.json()["resolved_by"]["full_name"] == "Test User"
+    assert await monitoring.service_status() == "healthy"
+
+
+async def test_it_can_start_again_while_somebody_is_on_it(
+    monitoring: Monitoring,
+) -> None:
+    opened = await monitoring.send(message())
+    incident_id = opened["incident_id"]
+    await monitoring.people.post(f"{INCIDENTS}/{incident_id}/acknowledge")
+    await monitoring.send(message(alert(status="resolved")))
+
+    receipt = await monitoring.send(message())
+
+    assert receipt == {"outcome": "updated", "incident_id": incident_id}
+    assert (await monitoring.incident(incident_id))["alert_stopped_at"] is None
+
+
+async def test_it_is_a_new_incident_if_it_starts_again_after_it_closed(
+    monitoring: Monitoring,
+) -> None:
+    first = await monitoring.send(message())
+    await monitoring.send(message(alert(status="resolved")))
+
+    second = await monitoring.send(message())
+
+    assert second["outcome"] == "opened"
+    assert second["incident_id"] != first["incident_id"]
+
+
+async def test_it_is_over_when_the_last_one_stops(monitoring: Monitoring) -> None:
+    """For a script that reports one thing at a time and knows nothing about
+    the others."""
+
+    async def report(site: str, status: str) -> str:
+        body = {"alerts": [alert(alertname="SiteDown", site=site, status=status)]}
+        return (await monitoring.send(body))["outcome"]
+
+    assert await report("shop", "firing") == "opened"
+    assert await report("blog", "firing") == "updated"
+    assert await report("shop", "resolved") == "updated"
+    assert await report("blog", "resolved") == "closed"
+
+
+async def test_the_end_of_a_group_is_the_end_of_all_of_it(
+    monitoring: Monitoring, db_session: AsyncSession
+) -> None:
+    """What really happened: pod a stopped first and was mentioned once. The
+    last message only spoke of pod b, and pod a would have kept firing here for
+    ever if the one in between had been lost."""
+    await monitoring.send(message(alert("a"), alert("b"), status="firing"))
+
+    receipt = await monitoring.send(
+        message(alert("b", status="resolved"), status="resolved")
+    )
+
+    assert receipt["outcome"] == "closed"
+    ends = (await db_session.execute(select(Alert.ended_at))).scalars().all()
+    assert len(ends) == 2
+    assert None not in ends
+
+
+async def test_a_shortened_message_does_not_speak_for_all(
+    monitoring: Monitoring,
+) -> None:
+    """With `max_alerts`, "resolved" only covers the alerts that are in it."""
+    await monitoring.send(message(alert("a"), alert("b"), status="firing"))
+
+    receipt = await monitoring.send(
+        message(alert("b", status="resolved"), status="resolved", truncatedAlerts=1)
+    )
+
+    assert receipt["outcome"] == "updated"
+
+
+async def test_somebody_who_comes_too_late_is_told_why(
+    monitoring: Monitoring,
+) -> None:
+    """There is no name to give, and looking for one was an error 500."""
+    opened = await monitoring.send(message())
+    await monitoring.send(message(alert(status="resolved")))
+    url = f"{INCIDENTS}/{opened['incident_id']}"
+
+    resolving = await resolve(monitoring.people, opened["incident_id"])
+    taking = await monitoring.people.post(f"{url}/acknowledge")
+
+    assert resolving.status_code == 409
+    assert "closed by itself" in resolving.json()["error"]["message"]
+    assert taking.status_code == 422
+
+
 # --- Titles -----------------------------------------------------------------
 
 
@@ -511,6 +675,40 @@ async def test_an_incident_is_opened_by_a_person_or_an_alert(
         await db_session.flush()
 
 
+@pytest.mark.parametrize(
+    ("constraint", "values"),
+    [
+        ("only_alerts_stop", {"alert_stopped_at": datetime.now(timezone.utc)}),
+        (
+            "resolved_by_person_or_alert",
+            {
+                "status": IncidentStatus.RESOLVED,
+                "resolved_at": datetime.now(timezone.utc),
+                "resolution": "It was gone.",
+            },
+        ),
+    ],
+)
+async def test_only_an_alert_can_end_an_incident_without_a_person(
+    monitoring: Monitoring,
+    db_session: AsyncSession,
+    constraint: str,
+    values: dict[str, Any],
+) -> None:
+    db_session.add(
+        Incident(
+            service_id=monitoring.service_id,
+            title="Broken",
+            severity=IncidentSeverity.WARNING,
+            opened_by_id=await db_session.scalar(select(AlertKey.created_by_id)),
+            **values,
+        )
+    )
+
+    with pytest.raises(IntegrityError, match=f"ck_incidents_{constraint}"):
+        await db_session.flush()
+
+
 # --- At the same moment -----------------------------------------------------
 
 
@@ -532,8 +730,8 @@ class SlowLookup(IncidentRepository):
 
 async def report(
     world: World, *alerts: dict[str, Any], has_looked: asyncio.Event | None = None
-) -> int:
-    """A message arrives on a connection of its own. Returns the incident."""
+) -> tuple[str, int]:
+    """A message arrives on a connection of its own."""
     async with world.new_session() as session:
         service = AlertService(
             AlertRepository(session),
@@ -545,7 +743,7 @@ async def report(
         receipt = await service.receive(
             key, AlertMessage.model_validate(message(*alerts))
         )
-        return receipt.incident_id
+        return receipt.outcome, receipt.incident_id
 
 
 async def test_two_messages_at_the_same_moment_open_one_incident(
@@ -553,9 +751,14 @@ async def test_two_messages_at_the_same_moment_open_one_incident(
 ) -> None:
     """THE RACE THE LOCK IS FOR. When the Alertmanagers of a cluster cannot reach
     each other, each of them sends everything: twice is better than not at all."""
-    incidents = await together(*(report(world, alert("a")) for _ in range(3)))
+    receipts = await together(*(report(world, alert("a")) for _ in range(3)))
 
-    assert len(set(incidents)) == 1
+    assert sorted(outcome for outcome, _ in receipts) == [
+        "opened",
+        "updated",
+        "updated",
+    ]
+    assert len({incident_id for _, incident_id in receipts}) == 1
 
 
 async def test_resolving_an_incident_that_has_just_become_critical(
@@ -564,7 +767,7 @@ async def test_resolving_an_incident_that_has_just_become_critical(
     """Somebody presses "Resolve" on a warning. In that second an alert makes it
     critical and marks the service down. Going by what the page said, resolving
     it would leave the service down with nothing wrong."""
-    incident_id = await report(world, alert("a"))
+    _, incident_id = await report(world, alert("a"))
 
     has_looked = asyncio.Event()
 
@@ -582,5 +785,27 @@ async def test_resolving_an_incident_that_has_just_become_critical(
         press_resolve(),
     )
 
-    assert outcomes == [incident_id, "resolved"]
+    assert outcomes == [("updated", incident_id), "resolved"]
     assert await world.service_status() is ServiceStatus.HEALTHY
+
+
+@pytest.mark.parametrize("head_start", [0.0, 0.1, 0.3])
+async def test_an_alert_stops_while_somebody_picks_it_up(
+    world: World, head_start: float
+) -> None:
+    """Either they have it and it stays open for them, or it is over and they
+    are told so. It is never closed under the hands of somebody who has it."""
+    _, incident_id = await report(world, alert("a"))
+
+    async def press_acknowledge() -> str:
+        await asyncio.sleep(head_start)
+        try:
+            return await world.acknowledge(incident_id, world.asha_id)
+        except BusinessRuleError:
+            return "too late"
+
+    (alert_outcome, _), person = await together(
+        report(world, alert("a", status="resolved")), press_acknowledge()
+    )
+
+    assert (alert_outcome, person) in [("stopped", "taken"), ("closed", "too late")]

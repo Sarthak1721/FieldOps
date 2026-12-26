@@ -1,9 +1,10 @@
 """Alert data access."""
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -96,3 +97,22 @@ class AlertRepository:
                 },
             )
         )
+
+    async def end_all(self, incident_id: int, *, at: datetime) -> None:
+        """Whatever was still firing has stopped."""
+        await self._session.execute(
+            update(Alert)
+            .where(Alert.incident_id == incident_id, Alert.ended_at.is_(None))
+            .values(ended_at=at)
+        )
+
+    async def stopped_at(self, incident_id: int) -> datetime | None:
+        """When the last alert of an incident stopped. None if one has not."""
+        still_firing, last = (
+            await self._session.execute(
+                select(
+                    func.bool_or(Alert.ended_at.is_(None)), func.max(Alert.ended_at)
+                ).where(Alert.incident_id == incident_id)
+            )
+        ).one()
+        return None if still_firing else last

@@ -34,9 +34,12 @@ export interface Incident {
   opened_at: string
   /** Null if an alert opened it, and not a person. */
   opened_by: PersonSummary | null
+  /** When its alerts stopped. Null while one is firing, or if it has none. */
+  alert_stopped_at: string | null
   acknowledged_at: string | null
   acknowledged_by: PersonSummary | null
   resolved_at: string | null
+  /** Null if it closed by itself, because the alert stopped. */
   resolved_by: PersonSummary | null
   resolution: string | null
   created_at: string

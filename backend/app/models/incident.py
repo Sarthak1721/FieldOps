@@ -6,7 +6,8 @@ in order, and answer the four questions every incident review asks: when did
 it start, who took it, when was it over, and what fixed it?
 
 There are TWO WAYS IT CAN BEGIN: somebody notices and opens it, or a monitoring
-system sends an alert. See app/services/alert.py for the second.
+system sends an alert. And an alert can also end it, as long as nobody has
+picked it up. See app/services/alert.py.
 """
 
 import enum
@@ -148,6 +149,11 @@ class Incident(Base, TimestampMixin):
     # can be of any length and an index entry cannot.
     alert_group: Mapped[str | None] = mapped_column(String(64))
 
+    # When the last of them stopped. NULL while one is still firing. That is
+    # good news and not the end: whoever is working on it may have restarted
+    # something, and knows better than an alert whether it will last.
+    alert_stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
     # --- Acknowledged -------------------------------------------------------
     # NULL until somebody takes it, and it can STAY null: a two-minute fix is
     # often resolved without anyone stopping to press "acknowledge" first.
@@ -159,6 +165,7 @@ class Incident(Base, TimestampMixin):
     )
 
     # --- Resolved -----------------------------------------------------------
+    # By nobody, if the alert stopped before anybody had picked it up.
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     resolved_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT", name="fk_incidents_resolved_by")
@@ -219,9 +226,18 @@ class Incident(Base, TimestampMixin):
         ),
         CheckConstraint(
             "(status = 'resolved') = (resolved_at IS NOT NULL) AND "
-            "(status = 'resolved') = (resolved_by_id IS NOT NULL) AND "
-            "(status = 'resolved') = (resolution IS NOT NULL)",
+            "(status = 'resolved') = (resolution IS NOT NULL) AND "
+            "(status = 'resolved' OR resolved_by_id IS NULL)",
             name="resolved_has_details",
+        ),
+        CheckConstraint(
+            "status <> 'resolved' OR resolved_by_id IS NOT NULL "
+            "OR alert_stopped_at IS NOT NULL",
+            name="resolved_by_person_or_alert",
+        ),
+        CheckConstraint(
+            "alert_stopped_at IS NULL OR alert_group IS NOT NULL",
+            name="only_alerts_stop",
         ),
         # EVERY FOREIGN KEY NEEDS AN INDEX ON THE REFERENCING SIDE, and
         # Postgres does NOT create one for you — it indexes the primary key it

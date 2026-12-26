@@ -72,11 +72,22 @@ class AlertMessage(BaseModel):
         ),
     )
 
+    # About ALL of them, also the ones that this message does not mention.
+    status: Literal["firing", "resolved"] | None = None
+    truncatedAlerts: int = Field(  # noqa: N815
+        default=0, description="How many alerts were left out of this message."
+    )
+
 
 class AlertReceipt(BaseModel):
     """What a message has led to. For whoever tries it by hand."""
 
-    outcome: Literal["opened", "updated", "ignored"]
+    outcome: Literal["opened", "updated", "stopped", "closed", "ignored"] = Field(
+        description=(
+            "`stopped`: nothing is firing any more, and somebody is working on "
+            "it, so the incident stays open. `closed`: nobody was, so it is over."
+        )
+    )
     incident_id: int | None
 
 
