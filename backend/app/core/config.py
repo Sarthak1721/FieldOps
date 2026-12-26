@@ -137,6 +137,14 @@ class Settings(BaseSettings):
     # retrieval — they are the norm.
     EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
 
+    # Goes in front of every question, and never in front of a guide. The
+    # authors of this model suggest it for searching with a short text among
+    # longer ones. IT BELONGS TO THE MODEL: another one needs another
+    # instruction, or none at all.
+    EMBEDDING_QUERY_PREFIX: str = (
+        "Represent this sentence for searching relevant passages: "
+    )
+
     # MUST match the model. The database column is vector(384) and Postgres
     # rejects a mismatched insert, so getting this wrong fails loudly at
     # write time rather than silently degrading search quality.

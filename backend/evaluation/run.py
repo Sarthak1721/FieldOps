@@ -143,7 +143,7 @@ async def index_like_the_app(session: AsyncSession, guides: GuideService) -> int
 
 async def index_like_before(session: AsyncSession, model: EmbeddingModel) -> int:
     """The first version of this app: cut every 1,000 characters, wherever that
-    is, and searched by meaning without the name of the guide."""
+    is, and without the name of the guide."""
     service, user = await add_service(session, "evaluation-before")
     for path in guide_files():
         body = path.read_text(encoding="utf-8")
@@ -275,10 +275,17 @@ async def evaluate(settings: Settings) -> list[Result]:
         # good search, but not the same numbers every time.
         await session.execute(text("ANALYZE services, guides, guide_chunks"))
 
-        async def by_meaning(question: str, service_id: int) -> list[SearchHit]:
+        async def as_before(question: str) -> list[SearchHit]:
+            # The question exactly as it was typed, embedded like a document.
+            (vector,) = await model.aembed_documents([question])
+            return await repository.search_by_meaning(
+                vector, service_id=before, limit=CANDIDATES
+            )
+
+        async def by_meaning(question: str) -> list[SearchHit]:
             vector = await model.aembed_query(spell_out(question))
             return await repository.search_by_meaning(
-                vector, service_id=service_id, limit=CANDIDATES
+                vector, service_id=now, limit=CANDIDATES
             )
 
         async def by_words(question: str) -> list[SearchHit]:
@@ -293,16 +300,10 @@ async def evaluate(settings: Settings) -> list[Result]:
             )
 
         return [
-            await ask_everything(
-                "Before: cut every 1,000 characters, by meaning",
-                lambda question: by_meaning(question, before),
-            ),
-            await ask_everything(
-                "Now: cut at headings, by meaning",
-                lambda question: by_meaning(question, now),
-            ),
-            await ask_everything("Now: cut at headings, by words", by_words),
-            await ask_everything("**Now: cut at headings, by both**", by_both),
+            await ask_everything("The first version of this app", as_before),
+            await ask_everything("Only by meaning", by_meaning),
+            await ask_everything("Only by words", by_words),
+            await ask_everything("**Both, as the app does it now**", by_both),
         ]
 
 

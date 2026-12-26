@@ -102,8 +102,9 @@ def test_related_text_scores_higher_than_unrelated_text() -> None:
     model = get_embedding_model()
 
     query = model.embed_query("the disk is almost full")
-    related = model.embed_query("no storage space left on the volume")
-    unrelated = model.embed_query("quarterly invoice payment terms")
+    related, unrelated = model.embed_documents(
+        ["no storage space left on the volume", "quarterly invoice payment terms"]
+    )
 
     assert cosine_similarity(query, related) > cosine_similarity(query, unrelated)
 
@@ -130,8 +131,42 @@ def test_batching_returns_one_vector_per_input_in_order() -> None:
     vectors = model.embed_documents(["alpha", "beta", "gamma"])
 
     assert len(vectors) == 3
-    assert vectors[0] == model.embed_query("alpha")
-    assert vectors[2] == model.embed_query("gamma")
+    assert vectors[0] == model.embed_documents(["alpha"])[0]
+    assert vectors[2] == model.embed_documents(["gamma"])[0]
+
+
+# --- Around the model -------------------------------------------------------
+
+
+class Recorder:
+    """Stands in for the model itself and notes what it is given."""
+
+    def __init__(self) -> None:
+        self.texts: list[str] = []
+
+    def embed(self, texts: list[str]) -> list[list[float]]:
+        self.texts += texts
+        return [[0.0] * get_settings().EMBEDDING_DIMENSIONS for _ in texts]
+
+
+async def test_only_a_question_gets_the_instruction() -> None:
+    """The model is told that a text is a question. In front of a guide, the
+    same words would only make all guides look more alike."""
+    settings = get_settings().model_copy(update={"EMBEDDING_QUERY_PREFIX": "Find: "})
+    model = EmbeddingModel(settings)
+    model._model = recorder = Recorder()
+
+    model.embed_query("why is it slow?")
+    await model.aembed_query("why is it down?")
+    model.embed_documents(["It is slow."])
+    await model.aembed_documents(["It is down."])
+
+    assert recorder.texts == [
+        "Find: why is it slow?",
+        "Find: why is it down?",
+        "It is slow.",
+        "It is down.",
+    ]
 
 
 async def test_async_embedding_runs_off_the_event_loop(
@@ -162,17 +197,17 @@ async def test_async_embedding_runs_off_the_event_loop(
     monkeypatch.setattr(asyncio, "to_thread", spy)
 
     model = EmbeddingModel(get_settings())
-    # Empty batch: proves the offloading happens without loading the model.
-    await model.aembed_documents([])
+    model._model = Recorder()
+    await model.aembed_documents(["It is slow."])
+    await model.aembed_query("why is it slow?")
 
-    assert calls, (
-        "aembed_documents did not use asyncio.to_thread. Synchronous "
-        "inference on the event loop freezes every request in the process."
-    )
     # `==`, not `is`. Every attribute access on a bound method builds a NEW
     # method object, so `model.f is model.f` is False. Equality compares the
     # underlying function and the instance, which is what we actually mean.
-    assert calls[0] == model.embed_documents
+    assert calls == [model.embed_documents, model.embed_query], (
+        "Something is embedded without asyncio.to_thread. Synchronous "
+        "inference on the event loop freezes every request in the process."
+    )
 
 
 def test_empty_batch_returns_empty_without_loading_the_model() -> None:
