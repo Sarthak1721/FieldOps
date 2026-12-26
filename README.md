@@ -40,7 +40,7 @@ so there is something to ask from the first minute.
 both rankings merged  ──▶  nothing close enough? "Not in the guides." No AI call.
     │
     ▼
-the best three guides, whole  ──▶  the AI  ──▶  an answer that says where, [1] [2]
+the best five guides, whole  ──▶  the AI  ──▶  an answer that says where, [1] [2]
 ```
 
 - **Markdown is cut at its headings.** One section is one searchable piece, and

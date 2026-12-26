@@ -256,10 +256,15 @@ class Settings(BaseSettings):
 
     # How many guides an answer is built from.
     #
-    # More context is NOT better. Every guide is tokens you pay for, and
-    # irrelevant ones measurably degrade answer quality — the model has to
-    # work out what to ignore. Retrieval quality beats retrieval quantity.
-    RAG_CONTEXT_GUIDES: int = Field(default=3, ge=1)
+    # Five is where more stops helping. A right guide is among the best three
+    # for 63 of the 85 questions in evaluation/, among the best five for 71, and
+    # among the best ten for 72.
+    #
+    # More guides cost little, because most are short: with the ones in
+    # sample_guides/ an answer reads 4,500 characters on average, about 1,100
+    # tokens, and with three guides it was 2,900. But the model has to work out
+    # which of them to ignore, and every one more is a chance to get that wrong.
+    RAG_CONTEXT_GUIDES: int = Field(default=5, ge=1)
 
     # A guide of up to this many characters goes into the prompt whole, because
     # the fix is often in the section below the one that matched. 5000 are
