@@ -1,4 +1,4 @@
-"""The guides that come with the project.
+"""The guides that come with the project, and the questions asked about them.
 
 Somebody else wrote most of these guides, which makes them the best test there
 is for the code that reads guides. Nobody tidied them up for it.
@@ -15,7 +15,10 @@ from app.core import config
 from app.models.guide import Guide, GuideStatus
 from app.models.service import Service, ServiceCriticality, ServiceType
 from app.models.user import User, UserRole
+from app.repositories.guide import SearchHit
 from app.services.chunking import split_markdown
+from evaluation.questions import ANSWERED, NOT_COVERED
+from evaluation.run import Result, guide_files
 
 FILES = sorted(seed.SAMPLE_GUIDES.glob("*/*.md"))
 
@@ -94,3 +97,54 @@ async def test_loading_the_guides_twice_adds_them_once(
     )
     assert queued == expected
     assert len(list(tmp_path.iterdir())) == expected
+
+
+# --- Asking about them ------------------------------------------------------
+
+
+def test_every_question_can_be_answered_by_a_guide_that_exists() -> None:
+    """A right answer with a typo in it would count as a miss forever, and look
+    like a weakness of the search."""
+    titles = {path.stem for path in guide_files()}
+    right = {title for answers in ANSWERED.values() for title in answers}
+
+    assert right <= titles
+    assert not set(NOT_COVERED) & set(ANSWERED)
+
+
+def hit(title: str, similarity: float) -> SearchHit:
+    return SearchHit(
+        chunk_id=0,
+        guide_id=0,
+        guide_title=title,
+        page_number=None,
+        section=None,
+        content="",
+        similarity=similarity,
+    )
+
+
+def test_places_are_counted_in_guides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Three pieces of one wrong guide are one place, not three."""
+    monkeypatch.setattr(
+        "evaluation.run.ANSWERED", {"late": ["Right"], "never": ["Right"]}
+    )
+    monkeypatch.setattr("evaluation.run.NOT_COVERED", ["tax", "weather"])
+    wrong = [hit("Wrong", 0.8)] * 3
+    result = Result(
+        name="",
+        hits={
+            "late": [*wrong, hit("Right", 0.65), hit("Right", 0.9)],
+            "never": wrong,
+            "tax": [hit("Wrong", 0.62)],
+            "weather": [],
+        },
+    )
+
+    assert result.place("late") == 2
+    assert result.place("never") is None
+    assert (result.found(within=1), result.found(within=2)) == (0, 0.5)
+    # Below the floor does not count. The second piece of the guide still does.
+    assert result.place("late", floor=0.7) == 2
+    assert result.place("late", floor=0.95) is None
+    assert (result.refused(floor=0.6), result.refused(floor=0.7)) == (0.5, 1)

@@ -120,6 +120,21 @@ jobs:
         # reliably do.
         run: pytest
 
+      - name: Measure the search
+        working-directory: backend
+        env:
+          POSTGRES_PASSWORD: fieldops_ci_password
+        # THE TESTS CANNOT SAY WHETHER THE SEARCH IS ANY GOOD. They check that
+        # the code does what it is meant to do. Whether that finds the right
+        # guide takes a hundred real ones and the real model, and this step
+        # fails when the answer is "less often than before".
+        #
+        # The tables also go to the summary page of the run. `shell: bash`
+        # because that one turns on pipefail: without it `tee` succeeds, and
+        # nobody sees that the script in front of it did not.
+        shell: bash
+        run: python -m evaluation.run --details | tee -a "$GITHUB_STEP_SUMMARY"
+
   frontend:
     runs-on: ubuntu-latest
 
