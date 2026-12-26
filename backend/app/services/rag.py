@@ -97,6 +97,9 @@ UNCITED_TEXT = (
 #: Matches [1], [12] and so on.
 _CITATION_PATTERN = re.compile(r"\[(\d+)\]")
 
+#: The start of <excerpt or </excerpt, however it is written.
+_EXCERPT_TAG = re.compile(r"<(\s*/?\s*excerpt)", re.IGNORECASE)
+
 
 @dataclass(frozen=True)
 class Answer:
@@ -127,13 +130,27 @@ def build_context(hits: list[SearchHit]) -> str:
     """
     blocks = []
     for number, hit in enumerate(hits, start=1):
-        page = f", page {hit.page_number}" if hit.page_number else ""
+        source = hit.guide_title
+        if hit.page_number:
+            source += f", page {hit.page_number}"
+        source = _keep_inside(source).replace('"', "'")
+
         blocks.append(
-            f"<excerpt id=\"{number}\" source=\"{hit.guide_title}{page}\">\n"
-            f"{hit.content}\n"
+            f'<excerpt id="{number}" source="{source}">\n'
+            f"{_keep_inside(hit.content)}\n"
             f"</excerpt>"
         )
     return "\n\n".join(blocks)
+
+
+def _keep_inside(text: str) -> str:
+    """Stop a guide from closing its own excerpt.
+
+    A boundary only works if the text inside cannot write one. A guide that
+    contains "</excerpt>" could continue with anything, and it would look as
+    if it came from us or from the engineer.
+    """
+    return _EXCERPT_TAG.sub(r"‹\1", text)
 
 
 def build_user_message(question: str, hits: list[SearchHit]) -> str:
