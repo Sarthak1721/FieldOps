@@ -120,6 +120,7 @@ async def seed(
             service_id=service.id,
             chunk_index=index,
             page_number=1,
+            section="Mitigation",
             content=content,
             embedding=embedding,
         )
@@ -158,6 +159,7 @@ async def test_finds_a_chunk_by_its_own_vector(db_session: AsyncSession) -> None
     assert hits[0].similarity == pytest.approx(1.0)
     assert hits[0].guide_title == "api-1 Guide"
     assert hits[0].page_number == 1
+    assert hits[0].section == "Mitigation"
 
 
 async def test_a_deleted_service_is_not_searchable(db_session: AsyncSession) -> None:

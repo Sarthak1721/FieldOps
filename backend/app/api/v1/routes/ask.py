@@ -57,7 +57,8 @@ async def ask(
             guide_id=hit.guide_id,
             guide_title=hit.guide_title,
             page_number=hit.page_number,
-            excerpt=hit.content[:500],
+            section=hit.section,
+            excerpt=hit.content,
             similarity=round(hit.similarity, 4),
         )
         for number, hit in enumerate(answer.sources, start=1)

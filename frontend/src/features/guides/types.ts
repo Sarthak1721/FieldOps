@@ -4,7 +4,7 @@
  * The ingestion state machine.
  *
  * `pending` and `processing` are the reason the upload endpoint returns 202
- * ACCEPTED rather than 201 CREATED: the row exists, but parsing and embedding
+ * ACCEPTED rather than 201 CREATED: the row exists, but reading and embedding
  * a 200-page PDF takes tens of seconds and the guide is not searchable until
  * it is done. 201 would promise a resource that is ready. This field is the
  * client's only way to know when to stop waiting.
@@ -31,6 +31,7 @@ export interface Guide {
   title: string
   original_filename: string
   byte_size: number
+  /** Null for Markdown, which has no pages, and until a PDF has been read. */
   page_count: number | null
   status: GuideStatus
   error_message: string | null
@@ -39,3 +40,6 @@ export interface Guide {
 
 /** Must match MAX_UPLOAD_BYTES in the backend's settings. */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+/** Must match recognise() in the backend's guide service. */
+export const UPLOAD_EXTENSIONS = ['.pdf', '.md', '.markdown', '.txt'] as const

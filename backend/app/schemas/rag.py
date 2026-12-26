@@ -33,7 +33,7 @@ class Citation(BaseModel):
     """One source the answer actually cited.
 
     THE POINT OF THE WHOLE FEATURE. A generated answer with no traceable
-    source is an assertion; with a guide title and page number it is
+    source is an assertion; with a guide title and a page or section it is
     something an engineer can open and check. Before running a command
     against production, that difference is a safety property, not a nicety.
     """
@@ -42,6 +42,7 @@ class Citation(BaseModel):
     guide_id: int
     guide_title: str
     page_number: int | None
+    section: str | None
     excerpt: str = Field(description="The passage the answer drew on.")
     similarity: float
 
@@ -96,8 +97,9 @@ class AskResponse(BaseModel):
                             "number": 1,
                             "guide_id": 3,
                             "guide_title": "Checkout runbook",
-                            "page_number": 2,
-                            "excerpt": "502 AFTER A DEPLOY. The load...",
+                            "page_number": None,
+                            "section": "Meaning",
+                            "excerpt": "The load balancer has no healthy...",
                             "similarity": 0.7266,
                         }
                     ],

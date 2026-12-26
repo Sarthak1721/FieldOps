@@ -31,8 +31,18 @@ describe('validateUploadFile', () => {
     expect(validateUploadFile(fakeFile('GUIDE.PDF', 1_000))).toBeNull()
   })
 
-  it('rejects a non-PDF', () => {
-    expect(validateUploadFile(fakeFile('notes.docx', 1_000))).toMatch(/PDF/)
+  it.each(['runbook.md', 'RUNBOOK.MD', 'runbook.markdown', 'notes.txt'])(
+    'accepts %s',
+    (name) => {
+      expect(validateUploadFile(fakeFile(name, 1_000))).toBeNull()
+    },
+  )
+
+  it('rejects anything else and says what works', () => {
+    const message = validateUploadFile(fakeFile('notes.docx', 1_000))
+
+    expect(message).toMatch(/PDF/)
+    expect(message).toMatch(/\.md/)
   })
 
   it('rejects an empty file', () => {

@@ -17,7 +17,12 @@ import {
 } from '../../components/Feedback'
 import { formatBytes, validateUploadFile } from './api'
 import { useGuides, useUploadGuide } from './queries'
-import { MAX_UPLOAD_BYTES, type Guide, type GuideStatus } from './types'
+import {
+  MAX_UPLOAD_BYTES,
+  UPLOAD_EXTENSIONS,
+  type Guide,
+  type GuideStatus,
+} from './types'
 
 const STATUS_TEXT: Record<GuideStatus, string> = {
   pending: 'Queued',
@@ -47,7 +52,7 @@ export function GuidesPanel({ serviceId, canUpload }: { serviceId: number; canUp
 
     const file = fileInput.current?.files?.[0]
     if (!file) {
-      setError('Choose a PDF first.')
+      setError('Choose a file first.')
       return
     }
 
@@ -82,7 +87,7 @@ export function GuidesPanel({ serviceId, canUpload }: { serviceId: number; canUp
           className="mt-3 rounded-lg border border-slate-200 bg-white p-4"
         >
           <label htmlFor="guide-file" className="block text-xs font-medium text-slate-600">
-            PDF <span className="text-red-600">*</span>
+            PDF or Markdown file <span className="text-red-600">*</span>
           </label>
           <input
             id="guide-file"
@@ -91,11 +96,12 @@ export function GuidesPanel({ serviceId, canUpload }: { serviceId: number; canUp
             // A hint to the file picker, nothing more. It filters the dialog;
             // it does not stop anyone selecting "All files", and it certainly
             // does not verify content.
-            accept="application/pdf,.pdf"
+            accept={UPLOAD_EXTENSIONS.join(',')}
             className="mt-1 block w-full text-sm text-slate-600 file:mr-3 file:rounded file:border-0 file:bg-slate-900 file:px-3 file:py-2 file:text-sm file:font-medium file:text-white hover:file:bg-slate-800"
           />
           <p className="mt-1 text-xs text-slate-500">
-            Up to {formatBytes(MAX_UPLOAD_BYTES)}.
+            Up to {formatBytes(MAX_UPLOAD_BYTES)}. A Markdown file is searched section by
+            section, so give it headings.
           </p>
 
           <label htmlFor="guide-title" className="mt-3 block text-xs font-medium text-slate-600">
@@ -137,7 +143,7 @@ export function GuidesPanel({ serviceId, canUpload }: { serviceId: number; canUp
             title="No guides yet"
             hint={
               canUpload
-                ? 'Upload a PDF, and questions can be answered from it.'
+                ? 'Upload one, and questions can be answered from it.'
                 : 'A lead needs to upload one.'
             }
           />
@@ -189,7 +195,7 @@ function GuideRow({ guide }: { guide: Guide }) {
       )}
       {guide.status === 'processing' && (
         <p className="mt-1 text-xs text-slate-500">
-          Not searchable yet — parsing and embedding a long PDF takes a while.
+          Not searchable yet — a long guide takes a while.
         </p>
       )}
     </li>

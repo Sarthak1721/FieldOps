@@ -35,6 +35,7 @@ def make_hit(number: int = 1, content: str = "Roll back first.") -> SearchHit:
         guide_id=1,
         guide_title="Checkout runbook",
         page_number=number,
+        section=None,
         content=content,
         similarity=0.75,
     )
@@ -118,6 +119,14 @@ def test_context_labels_the_source_and_page() -> None:
 
     assert "Checkout runbook" in context
     assert "page 7" in context
+
+
+def test_context_labels_the_section_of_a_markdown_guide() -> None:
+    hit = replace(make_hit(), page_number=None, section="Mitigation › Defrag")
+
+    assert 'source="Checkout runbook, section Mitigation › Defrag"' in build_context(
+        [hit]
+    )
 
 
 def test_excerpts_are_delimited() -> None:

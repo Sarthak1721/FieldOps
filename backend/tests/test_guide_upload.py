@@ -1,4 +1,4 @@
-"""Uploading a guide, and above all uploading it AGAIN.
+"""Uploading a guide: what is accepted, what is refused, and trying again.
 
 Failure messages tell people to upload the file again. For a while that was
 impossible: the failed row counted as a duplicate, the retry was refused, and
@@ -15,13 +15,13 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
-from app.core.exceptions import ConflictError
+from app.core.exceptions import BusinessRuleError, ConflictError
 from app.models.guide import Guide, GuideChunk, GuideStatus
 from app.models.service import Service, ServiceCriticality, ServiceStatus, ServiceType
 from app.models.user import User, UserRole
 from app.repositories.guide import GuideRepository
 from app.repositories.service import ServiceRepository
-from app.services.guide import GuideService, storable
+from app.services.guide import GuideService, recognise, storable
 
 pytestmark = pytest.mark.integration
 
@@ -98,15 +98,12 @@ async def upload(
     target: tuple[Service, User],
     title: str | None = None,
     *,
+    filename: str = "checkout.pdf",
     content: bytes = PDF,
 ) -> Guide:
     service, user = target
     return await guides.upload(
-        service.id,
-        filename="checkout.pdf",
-        content=content,
-        title=title,
-        uploaded_by=user,
+        service.id, filename=filename, content=content, title=title, uploaded_by=user
     )
 
 
@@ -116,6 +113,88 @@ async def set_status(
     guide.status = status
     guide.error_message = "It broke." if status is GuideStatus.FAILED else None
     await session.commit()
+
+
+# --- What kind of file it is ------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "kind"),
+    [
+        ("guide.pdf", PDF, ".pdf"),
+        ("guide.md", PDF, ".pdf"),                         # the name is wrong
+        ("guide.md", b"# Restart", ".md"),
+        ("GUIDE.MD", b"# Restart", ".md"),
+        ("guide.markdown", b"# Restart", ".md"),
+        ("guide.txt", "Neustart \u2013 bitte".encode(), ".md"),
+        ("guide.md", b"\xef\xbb\xbf# From Notepad", ".md"),   # byte order mark
+    ],
+)
+def test_the_content_decides_what_a_file_is(
+    filename: str, content: bytes, kind: str
+) -> None:
+    assert recognise(filename, content) == kind
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "advice"),
+    [
+        ("guide.pdf", b"# Restart", "not a PDF"),
+        ("guide.docx", b"PK\x03\x04", "PDF and Markdown"),
+        ("deploy.sh", b"rm -rf /", "PDF and Markdown"),
+        ("guide", b"# Restart", "PDF and Markdown"),
+        ("photo.md", b"\x89PNG\r\n\x1a\n\x00\x00", "not plain text"),
+        ("program.md", b"MZ\x00\x00text", "not plain text"),
+        ("guide.md", "# Neustart".encode("utf-16"), "UTF-8"),
+        ("guide.md", "Größe".encode("latin-1"), "UTF-8"),
+    ],
+)
+def test_anything_else_is_refused_and_says_what_to_do(
+    filename: str, content: bytes, advice: str
+) -> None:
+    with pytest.raises(BusinessRuleError, match=advice):
+        recognise(filename, content)
+
+
+async def test_a_markdown_guide_is_stored_section_by_section(
+    guides: GuideService, target: tuple[Service, User], db_session: AsyncSession
+) -> None:
+    text = b"# Checkout\n\n## Meaning\nIt is down.\n\n## Mitigation\nRoll back.\n"
+
+    guide = await upload(guides, target, filename="checkout.md", content=text)
+    assert guide.stored_filename.endswith(".md")
+    assert guide.title == "checkout"
+
+    guide = await guides.process(guide.id)
+
+    assert guide.status is GuideStatus.READY
+    assert guide.page_count is None, "Markdown has no pages, not zero pages"
+    chunks = (
+        await db_session.scalars(
+            select(GuideChunk)
+            .where(GuideChunk.guide_id == guide.id)
+            .order_by(GuideChunk.chunk_index)
+        )
+    ).all()
+    assert [(chunk.section, chunk.content) for chunk in chunks] == [
+        ("Meaning", "It is down."),
+        ("Mitigation", "Roll back."),
+    ]
+    assert chunks[0].page_number is None
+
+
+async def test_a_file_with_nothing_in_it_fails_and_says_so(
+    guides: GuideService, target: tuple[Service, User]
+) -> None:
+    """Headings alone are what a new guide looks like before it is written."""
+    guide = await upload(
+        guides, target, filename="todo.md", content=b"# Checkout\n\n## Meaning\n"
+    )
+
+    with pytest.raises(BusinessRuleError, match="no text"):
+        await guides.process(guide.id)
+
+    assert (await guides.get(guide.id)).status is GuideStatus.FAILED
 
 
 async def test_one_broken_letter_does_not_fail_a_whole_pdf(
@@ -135,6 +214,9 @@ def test_half_a_character_is_left_out() -> None:
     """The other thing that broken font tables produce."""
     assert storable("x\ud835y") == "xy"
     assert storable("Größe › 日本 🔥") == "Größe › 日本 🔥"
+
+
+# --- Uploading it again -----------------------------------------------------
 
 
 async def test_a_failed_guide_can_be_uploaded_again(

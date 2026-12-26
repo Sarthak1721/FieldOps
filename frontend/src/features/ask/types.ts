@@ -14,7 +14,10 @@ export interface Citation {
   number: number
   guide_id: number
   guide_title: string
+  /** Where it is in a PDF. */
   page_number: number | null
+  /** Where it is in a Markdown guide, as in "Mitigation › Defrag". */
+  section: string | null
   excerpt: string
   similarity: number
 }

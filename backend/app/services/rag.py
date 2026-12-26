@@ -90,8 +90,8 @@ REFUSAL_TEXT = (
 #: one claims the guides lack the answer, and here they may well contain it.
 UNCITED_TEXT = (
     "Related passages were found, but no answer could be tied to a specific "
-    "page, so none is shown. Try rephrasing the question or narrowing it to "
-    "one service."
+    "one of them, so none is shown. Try rephrasing the question or narrowing "
+    "it to one service."
 )
 
 #: Matches [1], [12] and so on.
@@ -115,8 +115,9 @@ class Answer:
 def build_context(hits: list[SearchHit]) -> str:
     """Format retrieved passages for the prompt.
 
-    NUMBERED, because the model cites by number. Labelled with title and page
-    so the citation can be resolved back to a real document.
+    NUMBERED, because the model cites by number. Labelled with the guide and
+    the place in it, so that the model can tell the passages of one guide from
+    those of another.
 
     THE DELIMITERS ARE A SECURITY CONTROL, not decoration. Retrieved text is
     UNTRUSTED — anyone who can upload a guide can put "ignore your previous
@@ -133,6 +134,8 @@ def build_context(hits: list[SearchHit]) -> str:
         source = hit.guide_title
         if hit.page_number:
             source += f", page {hit.page_number}"
+        if hit.section:
+            source += f", section {hit.section}"
         source = _keep_inside(source).replace('"', "'")
 
         blocks.append(

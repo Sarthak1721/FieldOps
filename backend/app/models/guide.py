@@ -5,7 +5,7 @@ Software teams usually call these runbooks.
 
 TWO TABLES, and the split is the whole design:
 
-  guides        one row per uploaded PDF. Metadata, status, the file path.
+  guides        one row per uploaded file. Metadata, status, the file path.
   guide_chunks  many rows per guide. A slice of text plus its VECTOR.
 
 You retrieve CHUNKS, never whole documents. A 200-page guide is far too
@@ -172,11 +172,16 @@ class GuideChunk(Base):
         nullable=False,
     )
 
-    # Position within the guide. Lets you show "page 42, section 3" and
-    # fetch neighbouring chunks for context.
+    # Position within the guide, so that its pieces can be put back in order.
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
-    page_number: Mapped[int | None] = mapped_column(Integer)
 
+    # Where a reader finds this in the original. A PDF has pages, Markdown has
+    # sections such as "Mitigation › Defrag", and a piece has one or neither.
+    page_number: Mapped[int | None] = mapped_column(Integer)
+    section: Mapped[str | None] = mapped_column(String(300))
+
+    # The text exactly as it was written. This is what people read, what the
+    # model answers from, and what a citation quotes.
     content: Mapped[str] = mapped_column(Text, nullable=False)
 
     # THE VECTOR. 384 floats describing what this text MEANS.

@@ -42,7 +42,11 @@ class SearchResult(BaseModel):
     chunk_id: int
     guide_id: int
     guide_title: str
-    page_number: int | None
+    page_number: int | None = Field(description="Where it is, in a PDF.")
+    section: str | None = Field(
+        description="Where it is, in a Markdown guide. Nested headings are "
+        "joined, as in 'Mitigation › Defrag'."
+    )
     content: str
     similarity: float = Field(
         description=(

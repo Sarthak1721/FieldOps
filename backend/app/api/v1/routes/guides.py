@@ -41,13 +41,13 @@ GuideIdPath = Annotated[int, Path(ge=1)]
     # seconds. 202 means precisely "accepted for processing, not finished",
     # and the status field tells the client when to stop polling.
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Upload a guide (PDF)",
+    summary="Upload a guide (PDF or Markdown)",
     responses={
         403: {"description": "Requires lead or admin."},
         404: {"description": "No such service."},
         409: {"description": "This document is already attached."},
         413: {"description": "File too large."},
-        422: {"description": "Not a PDF, or empty."},
+        422: {"description": "Not a PDF or Markdown, or empty."},
     },
 )
 async def upload_guide(
@@ -55,10 +55,10 @@ async def upload_guide(
     guides: GuideServiceDep,
     settings: SettingsDep,
     uploader: CurrentLead,
-    file: Annotated[UploadFile, File(description="The PDF.")],
+    file: Annotated[UploadFile, File(description="A PDF or a .md file.")],
     title: Annotated[str | None, Form(max_length=300)] = None,
 ) -> GuideRead:
-    """Accept a PDF and queue it for indexing.
+    """Accept a guide and queue it for indexing.
 
     LEADS AND ADMINS ONLY. Guides are the evidence base every future
     answer is grounded in — anyone who can upload one can influence what the
@@ -171,6 +171,7 @@ async def search_guides(
                 guide_id=hit.guide_id,
                 guide_title=hit.guide_title,
                 page_number=hit.page_number,
+                section=hit.section,
                 content=hit.content,
                 similarity=round(hit.similarity, 4),
             )

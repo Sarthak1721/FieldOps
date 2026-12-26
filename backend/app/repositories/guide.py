@@ -24,6 +24,7 @@ class SearchHit:
     guide_id: int
     guide_title: str
     page_number: int | None
+    section: str | None
     content: str
     similarity: float
 
@@ -188,6 +189,7 @@ class GuideRepository:
                 GuideChunk.guide_id,
                 Guide.title,
                 GuideChunk.page_number,
+                GuideChunk.section,
                 GuideChunk.content,
                 distance.label("distance"),
             )
@@ -255,6 +257,7 @@ class GuideRepository:
                 guide_id=row.guide_id,
                 guide_title=row.title,
                 page_number=row.page_number,
+                section=row.section,
                 content=row.content,
                 similarity=1.0 - float(row.distance),
             )

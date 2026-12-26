@@ -19,7 +19,7 @@ from app.models.guide import Guide, GuideChunk, GuideStatus
 from app.models.user import User
 from app.repositories.guide import GuideRepository, SearchHit
 from app.repositories.service import ServiceRepository
-from app.services.chunking import split_pages
+from app.services.chunking import Chunk, split_markdown, split_pages
 from app.services.embedding import EmbeddingModel
 
 logger = logging.getLogger(__name__)
@@ -29,6 +29,41 @@ logger = logging.getLogger(__name__)
 #: the client and therefore worthless as a security control. Renaming
 #: malware.exe to guide.pdf changes neither the bytes nor the danger.
 PDF_MAGIC = b"%PDF-"
+
+#: Names that say a file is meant to be read as Markdown. Plain text is valid
+#: Markdown without any headings.
+MARKDOWN_EXTENSIONS = (".md", ".markdown", ".txt")
+
+
+def recognise(filename: str, content: bytes) -> str:
+    """".pdf" or ".md". Anything else is refused, with what to do instead.
+
+    THE CONTENT HAS THE LAST WORD, because the name is only something the
+    client typed. A PDF gives itself away in its first five bytes. Text has no
+    such mark, so there the name says how to read it, and then the content has
+    to prove that it really is text.
+    """
+    if content.startswith(PDF_MAGIC):
+        return ".pdf"
+
+    extension = Path(filename).suffix.lower()
+    if extension == ".pdf":
+        raise BusinessRuleError("File is not a PDF.")
+    if extension not in MARKDOWN_EXTENSIONS:
+        raise BusinessRuleError("Only PDF and Markdown (.md) files can be uploaded.")
+
+    try:
+        # A zero byte is legal UTF-8 and appears in no text, but in nearly
+        # every program or picture that was given the wrong name. Postgres
+        # could not store it either.
+        if "\0" not in content.decode("utf-8"):
+            return ".md"
+    except UnicodeDecodeError:
+        pass
+    raise BusinessRuleError(
+        "This file is not plain text. If it is, save it as UTF-8 and try again."
+    )
+
 
 
 def storable(text: str) -> str:
@@ -69,7 +104,7 @@ class GuideService:
         title: str | None,
         uploaded_by: User,
     ) -> Guide:
-        """Validate and store an uploaded PDF. Does NOT process it.
+        """Validate and store an uploaded file. Does NOT process it.
 
         Returns with status PENDING. Parsing and embedding happen separately,
         because a 200-page guide takes tens of seconds to embed and no HTTP
@@ -92,11 +127,8 @@ class GuideService:
         if not content:
             raise BusinessRuleError("File is empty.")
 
-        # 2. MAGIC BYTES, not the extension and not the Content-Type header.
-        #    Both of those are client-supplied strings. The first five bytes
-        #    of the actual file are not.
-        if not content.startswith(PDF_MAGIC):
-            raise BusinessRuleError("File is not a PDF.")
+        # 2. What it really is.
+        extension = recognise(filename, content)
 
         # 3. Deduplicate BEFORE any expensive work. SHA-256 of the bytes: the
         #    same document uploaded twice is caught here rather than after we
@@ -108,7 +140,7 @@ class GuideService:
             #
             # Failure messages tell people to upload the file again. Doing
             # that used to land here and be refused as already attached, and
-            # with no delete endpoint that PDF was stuck for good.
+            # with no delete endpoint that file was stuck for good.
             if not await self._repository.claim_failed(existing.id):
                 raise ConflictError(
                     f"This document is already attached to service '{service.slug}'.",
@@ -125,7 +157,7 @@ class GuideService:
         # A UUID we generate, plus a fixed extension. THE CLIENT'S FILENAME
         # NEVER TOUCHES THE PATH. "../../../etc/passwd" and Windows reserved
         # names like CON are both defused by simply not using the input.
-        stored_filename = f"{uuid.uuid4().hex}.pdf"
+        stored_filename = f"{uuid.uuid4().hex}{extension}"
         self._write_file(stored_filename, content)
 
         guide = Guide(
@@ -194,7 +226,7 @@ class GuideService:
         return guide_id
 
     async def process(self, guide_id: int) -> Guide:
-        """Parse, chunk, embed and store. Runs in the worker, see app/worker.py.
+        """Read, cut, embed and store. Runs in the worker, see app/worker.py.
 
         THE WHOLE FAILURE SURFACE IS CAUGHT AND RECORDED. A background job
         that dies silently leaves a row at PROCESSING forever, and the user has
@@ -210,18 +242,7 @@ class GuideService:
         await self._session.commit()
 
         try:
-            pages = self._extract_pages(guide)
-
-            chunks = split_pages(
-                pages,
-                chunk_size=self._settings.CHUNK_SIZE,
-                overlap=self._settings.CHUNK_OVERLAP,
-            )
-            if not chunks:
-                raise BusinessRuleError(
-                    "No extractable text. This is usually a scanned PDF with "
-                    "no text layer, which needs OCR before it can be indexed."
-                )
+            chunks, page_count = self._cut(guide)
 
             # ONE batched call, not one per chunk. Model inference has a large
             # fixed cost per invocation and a small marginal cost per item.
@@ -239,6 +260,7 @@ class GuideService:
                         service_id=guide.service_id,
                         chunk_index=chunk.index,
                         page_number=chunk.page_number,
+                        section=chunk.section,
                         content=chunk.content,
                         embedding=vector,
                     )
@@ -246,7 +268,7 @@ class GuideService:
                 ]
             )
 
-            guide.page_count = len(pages)
+            guide.page_count = page_count
             guide.status = GuideStatus.READY
             guide.error_message = None
             await self._session.commit()
@@ -254,7 +276,7 @@ class GuideService:
             logger.info(
                 "Processed guide id=%s pages=%s chunks=%s",
                 guide.id,
-                len(pages),
+                page_count,
                 len(chunks),
             )
 
@@ -276,17 +298,45 @@ class GuideService:
 
         return guide
 
-    def _extract_pages(self, guide: Guide) -> list[str]:
-        """Pull text out of the stored PDF, one string per page.
+    def _cut(self, guide: Guide) -> tuple[list[Chunk], int | None]:
+        """The stored file in searchable pieces, and its pages if it has any."""
+        path = Path(self._settings.UPLOAD_DIR) / guide.stored_filename
+        if not path.exists():
+            raise BusinessRuleError("Stored file is missing.")
+
+        # The extension of the STORED name, which upload() chose after looking
+        # inside the file. Not the one that somebody typed.
+        if path.suffix == ".md":
+            chunks = split_markdown(
+                path.read_text(encoding="utf-8"),
+                title=guide.title,
+                chunk_size=self._settings.CHUNK_SIZE,
+            )
+            if not chunks:
+                raise BusinessRuleError("There is no text in this file.")
+            return chunks, None
+
+        pages = self._extract_pages(path)
+        chunks = split_pages(
+            pages,
+            chunk_size=self._settings.CHUNK_SIZE,
+            overlap=self._settings.CHUNK_OVERLAP,
+        )
+        if not chunks:
+            raise BusinessRuleError(
+                "No extractable text. This is usually a scanned PDF with "
+                "no text layer, which needs OCR before it can be indexed."
+            )
+        return chunks, len(pages)
+
+    @staticmethod
+    def _extract_pages(path: Path) -> list[str]:
+        """Pull text out of a PDF, one string per page.
 
         Page by page rather than as one blob, so every chunk can carry a page
         number. "See page 42" is the difference between an answer an engineer
         can verify and one they have to take on faith.
         """
-        path = Path(self._settings.UPLOAD_DIR) / guide.stored_filename
-        if not path.exists():
-            raise BusinessRuleError("Stored file is missing.")
-
         try:
             reader = PdfReader(str(path))
             # `or ""` because extract_text() returns None for pages with no

@@ -18,6 +18,7 @@ import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { describeError, Spinner } from '../../components/Feedback'
+import { GuideText } from '../guides/GuideText'
 import { useServices } from '../services/queries'
 import { useAsk } from './queries'
 import { splitAnswer } from './answerSegments'
@@ -68,8 +69,8 @@ export default function AskPage() {
         Ask the guides
       </h1>
       <p className="mt-1 text-sm text-slate-500">
-        Every answer comes from your team&rsquo;s guides and says which page. If they do
-        not cover it, you are told so.
+        Every answer comes from your team&rsquo;s guides and shows you where. If they do not
+        cover it, you are told so.
       </p>
 
       <form onSubmit={handleSubmit} className="mt-6">
@@ -230,24 +231,28 @@ function CitationCard({ citation }: { citation: Citation }) {
       id={`citation-${citation.number}`}
       className="rounded-lg border border-slate-200 bg-white p-3 target:ring-2 target:ring-slate-400"
     >
-      <div className="flex flex-wrap items-center gap-2 text-sm">
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
         <span className="rounded bg-slate-900 px-1.5 py-0.5 text-xs font-medium text-white">
           {citation.number}
         </span>
-        <span className="font-medium text-slate-800">{citation.guide_title}</span>
-        {/* THE PAGE NUMBER IS THE FEATURE. "See page 42" is something an
+        <span className="min-w-0 break-words font-medium text-slate-800">
+          {citation.guide_title}
+        </span>
+        {/* WHERE IT IS WRITTEN IS THE FEATURE. "See page 42" is something an
             engineer can check before running a command; "somewhere in this
-            guide" is a research project in the middle of an outage. */}
+            guide" is a research project in the middle of an outage. A PDF has
+            pages, a Markdown guide has sections. */}
         {citation.page_number !== null && (
           <span className="text-slate-500">page {citation.page_number}</span>
+        )}
+        {citation.section !== null && (
+          <span className="text-slate-500">{citation.section}</span>
         )}
         <span className="ml-auto text-xs text-slate-500">
           {(citation.similarity * 100).toFixed(0)}% match
         </span>
       </div>
-      <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-slate-600">
-        {citation.excerpt}
-      </p>
+      <GuideText text={citation.excerpt} />
     </li>
   )
 }
