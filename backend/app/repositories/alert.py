@@ -1,8 +1,8 @@
 """Alert data access."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 
 from sqlalchemy import delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert
@@ -10,6 +10,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.models.alert import Alert, AlertKey
+
+
+class Times(NamedTuple):
+    """When an alert began and when it ended, as far as an incident knows it."""
+
+    started_at: datetime
+    ended_at: datetime | None
 
 
 class AlertRepository:
@@ -90,6 +97,17 @@ class AlertRepository:
         )
         return result.scalar_one()
 
+    async def times(
+        self, incident_id: int, fingerprints: Collection[str]
+    ) -> dict[str, Times]:
+        """What is known about these alerts of an incident, by their fingerprint."""
+        rows = await self._session.execute(
+            select(Alert.fingerprint, Alert.started_at, Alert.ended_at).where(
+                Alert.incident_id == incident_id, Alert.fingerprint.in_(fingerprints)
+            )
+        )
+        return {fingerprint: Times(*times) for fingerprint, *times in rows}
+
     async def save(self, incident_id: int, alerts: Sequence[dict[str, Any]]) -> None:
         """Store what a message says about these alerts, new or known.
 
@@ -100,20 +118,22 @@ class AlertRepository:
         No two may have the same fingerprint. Postgres refuses to update a row
         twice in one statement.
         """
+        if not alerts:
+            return   # there is no INSERT without rows
         statement = insert(Alert).values(
             [{"incident_id": incident_id, **alert} for alert in alerts]
         )
+        new = statement.excluded
         await self._session.execute(
             statement.on_conflict_do_update(
                 index_elements=[Alert.incident_id, Alert.fingerprint],
                 set_={
-                    column: statement.excluded[column]
-                    for column in (
-                        "description",
-                        "source_url",
-                        "started_at",
-                        "ended_at",
-                    )
+                    # What a message leaves out has not become untrue. "It is over"
+                    # often comes without saying again what it was.
+                    "description": func.coalesce(new.description, Alert.description),
+                    "source_url": func.coalesce(new.source_url, Alert.source_url),
+                    "started_at": new.started_at,
+                    "ended_at": new.ended_at,
                 },
             )
         )

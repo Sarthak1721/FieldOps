@@ -22,7 +22,7 @@ from app.models.guide import Guide
 from app.models.incident import Incident, IncidentSeverity
 from app.models.service import Service, ServiceStatus
 from app.models.user import User
-from app.repositories.alert import AlertRepository
+from app.repositories.alert import AlertRepository, Times
 from app.repositories.guide import GuideRepository
 from app.repositories.incident import IncidentRepository
 from app.repositories.service import ServiceRepository
@@ -138,7 +138,18 @@ class AlertService:
             incident.severity = IncidentSeverity.CRITICAL
             outage.begin(service, incident.title)
 
-        await self._repository.save(incident.id, _rows(message.alerts, now))
+        alerts = _by_fingerprint(message.alerts)
+        known = await self._repository.times(incident.id, alerts)
+        await self._repository.save(
+            incident.id,
+            [
+                {"fingerprint": fingerprint} | _row(alert, known.get(fingerprint), now)
+                for fingerprint, alert in alerts.items()
+                # "It is over", about something that nobody has mentioned before
+                # and without saying when it began, is nothing to write down.
+                if alert.status == "firing" or alert.starts_at or fingerprint in known
+            ],
+        )
         if message.status == "resolved" and not message.truncatedAlerts:
             # ALL OF THEM, not only the ones in this message. An alert that
             # stopped is mentioned once. If that one message was lost, it would
@@ -312,41 +323,55 @@ def _title(firing: Sequence[ReceivedAlert]) -> str:
     return _short(f"{names[0]}: {summary}" if summary else names[0], 200)
 
 
-def _rows(alerts: Sequence[ReceivedAlert], now: datetime) -> list[dict[str, Any]]:
-    """The alerts as they are stored, each of them once.
+def _by_fingerprint(alerts: Sequence[ReceivedAlert]) -> dict[str, ReceivedAlert]:
+    """Each alert once, and no more of them than we keep.
 
-    What is still firing goes first, so that is what is left if there are more
-    than we keep.
+    What is still firing goes first, so that is what is left if there are too many.
     """
-    rows: dict[str, dict[str, Any]] = {}
+    found: dict[str, ReceivedAlert] = {}
     for alert in sorted(alerts, key=lambda alert: alert.status != "firing"):
-        labels = {
-            storable(label): storable(value) for label, value in alert.labels.items()
-        }
-        began = _began(alert, now)
-        about = alert.annotations
-        rows.setdefault(
-            _digest(json.dumps(labels, sort_keys=True)),
-            {
-                "name": _name(alert),
-                "labels": {k: v for k, v in labels.items() if k != "alertname"},
-                "description": _short(
-                    about.get("description") or about.get("summary") or "", 5000
-                )
-                or None,
-                "source_url": _web_address(alert.source_url),
-                "started_at": began,
-                "ended_at": (
-                    None
-                    if alert.status == "firing"
-                    else max(began, min(alert.ends_at or now, now))
-                ),
-            },
+        found.setdefault(_digest(json.dumps(_labels(alert), sort_keys=True)), alert)
+    return dict(list(found.items())[:MAX_ALERTS])
+
+
+def _labels(alert: ReceivedAlert) -> dict[str, str]:
+    return {storable(label): storable(value) for label, value in alert.labels.items()}
+
+
+def _row(alert: ReceivedAlert, known: Times | None, now: datetime) -> dict[str, Any]:
+    about = alert.annotations
+    began, ended = _times(alert, known, now)
+    return {
+        "name": _name(alert),
+        "labels": {k: v for k, v in _labels(alert).items() if k != "alertname"},
+        "description": _short(
+            about.get("description") or about.get("summary") or "", 5000
         )
-    return [
-        {"fingerprint": fingerprint, **row}
-        for fingerprint, row in list(rows.items())[:MAX_ALERTS]
-    ]
+        or None,
+        "source_url": _web_address(alert.source_url),
+        "started_at": began,
+        "ended_at": ended,
+    }
+
+
+def _times(
+    alert: ReceivedAlert, known: Times | None, now: datetime
+) -> tuple[datetime, datetime | None]:
+    """When an alert began, and when it ended.
+
+    ALERTMANAGER SAYS BOTH, EVERY TIME. A script of somebody's own only says that
+    something is wrong, and later that it is not. Then it began when we first heard
+    of it, and that is the time to keep.
+    """
+    is_firing = alert.status == "firing"
+    # Known, ended and firing is the same thing going wrong a second time.
+    is_same = known is not None and (known.ended_at is None or not is_firing)
+
+    began = min(alert.starts_at or (known.started_at if is_same else now), now)
+    if is_firing:
+        return began, None
+    ended = alert.ends_at or (known.ended_at if is_same else None) or now
+    return began, max(began, min(ended, now))
 
 
 def _web_address(url: str | None) -> str | None:

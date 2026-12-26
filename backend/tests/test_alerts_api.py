@@ -520,6 +520,96 @@ async def test_somebody_who_comes_too_late_is_told_why(
     assert taking.status_code == 422
 
 
+# --- Monitoring that says less than Alertmanager ----------------------------
+
+
+async def test_a_script_does_not_have_to_repeat_itself(monitoring: Monitoring) -> None:
+    """It says that something is wrong, still wrong, and over. When it began and
+    what it was are for us to remember."""
+    receipt = await monitoring.send({"alerts": [alert()]})
+    (before,) = (await monitoring.alerts(receipt["incident_id"]))["alerts"]
+
+    await monitoring.send({"alerts": [alert()]})
+    over = {"status": "resolved", "labels": alert()["labels"]}
+    assert (await monitoring.send({"alerts": [over]}))["outcome"] == "closed"
+
+    (after,) = (await monitoring.alerts(receipt["incident_id"]))["alerts"]
+    assert after["started_at"] == before["started_at"]
+    assert after["ended_at"] > before["started_at"]
+    assert after["description"] == "Pod is crash looping."
+
+
+async def test_the_end_of_something_else_is_not_written_down(
+    monitoring: Monitoring,
+) -> None:
+    """Whoever types `--stop` does not repeat every label, and then it looks like
+    another alert, one that lasted no time at all."""
+    receipt = await monitoring.send(message(alert(severity="critical")))
+    over = {"status": "resolved", "labels": {"alertname": "KubePodCrashLooping"}}
+
+    still = await monitoring.send(message(over))
+    ended = await monitoring.send(message(over, status="resolved"))
+
+    assert (still["outcome"], ended["outcome"]) == ("updated", "closed")
+    found = await monitoring.alerts(receipt["incident_id"])
+    assert found["total"] == 1
+    assert found["alerts"][0]["labels"]["severity"] == "critical"
+
+
+async def test_an_alert_that_we_missed_is_written_down(monitoring: Monitoring) -> None:
+    """The message about its beginning was lost. Alertmanager says it again."""
+    receipt = await monitoring.send(message(alert("a")))
+    missed = alert("b", status="resolved") | {
+        "startsAt": "2026-01-05T02:00:00Z",
+        "endsAt": "2026-01-05T02:10:00Z",
+    }
+
+    await monitoring.send(message(alert("a"), missed))
+
+    _, found = (await monitoring.alerts(receipt["incident_id"]))["alerts"]
+    assert (found["started_at"], found["ended_at"]) == (
+        "2026-01-05T02:00:00Z",
+        "2026-01-05T02:10:00Z",
+    )
+
+
+async def test_the_same_thing_can_go_wrong_twice(monitoring: Monitoring) -> None:
+    """While something else keeps the incident open."""
+    first = await monitoring.send(message(alert("a"), alert("b")))
+
+    async def report(status: str) -> tuple[str, str | None]:
+        await monitoring.send(message(alert("a", status=status)))
+        found = (await monitoring.alerts(first["incident_id"]))["alerts"]
+        (one,) = [one for one in found if one["labels"]["pod"] == "a"]
+        return one["started_at"], one["ended_at"]
+
+    began, ended = await report("resolved")
+    # Heard twice is not stopped twice.
+    assert await report("resolved") == (began, ended)
+
+    began_again, ended_again = await report("firing")
+    assert ended_again is None
+    assert began < ended < began_again
+
+
+async def test_one_alert_in_two_incidents_has_two_histories(
+    monitoring: Monitoring,
+) -> None:
+    """Monitoring can send the same alert along two routes, grouped differently."""
+
+    async def times(incident_id: int) -> tuple[str, str | None]:
+        (one,) = (await monitoring.alerts(incident_id))["alerts"]
+        return one["started_at"], one["ended_at"]
+
+    first = (await monitoring.send(message(alert(), group="a")))["incident_id"]
+    second = (await monitoring.send(message(alert(), group="b")))["incident_id"]
+    await monitoring.send(message(alert(status="resolved"), group="a"))
+
+    assert (await times(first))[1] is not None
+    assert (await times(second))[1] is None
+    assert (await times(first))[0] < (await times(second))[0]
+
+
 # --- What the incident page needs --------------------------------------------
 
 
