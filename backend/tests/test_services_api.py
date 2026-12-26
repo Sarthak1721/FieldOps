@@ -309,6 +309,25 @@ async def test_list_rejects_an_oversized_limit(lead_client: AsyncClient) -> None
     assert (await lead_client.get(f"{SERVICES}?limit=100000")).status_code == 422
 
 
+async def test_list_sorts_by_importance_and_not_by_alphabet(
+    lead_client: AsyncClient,
+) -> None:
+    """REGRESSION TEST. The column is text, and the alphabetical order is
+    critical, high, low, medium: close enough to right that nobody noticed."""
+    for level in ("high", "low", "critical", "medium"):
+        await lead_client.post(
+            SERVICES, json=payload(slug=f"api-{level}", criticality=level)
+        )
+
+    async def order(direction: str) -> list[str]:
+        url = f"{SERVICES}?sort_by=criticality&sort_order={direction}"
+        items = (await lead_client.get(url)).json()["items"]
+        return [item["criticality"] for item in items]
+
+    assert await order("desc") == ["critical", "high", "medium", "low"]
+    assert await order("asc") == ["low", "medium", "high", "critical"]
+
+
 async def test_list_filters_by_type(lead_client: AsyncClient) -> None:
     await lead_client.post(SERVICES, json=payload(slug="api-1"))
     await lead_client.post(

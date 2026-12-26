@@ -15,11 +15,28 @@ data in a report.
 
 from collections.abc import Sequence
 
-from sqlalchemy import Select, asc, desc, func, select
+from sqlalchemy import Select, asc, case, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.service import Service, ServiceStatus, ServiceType
+from app.models.service import (
+    Service,
+    ServiceCriticality,
+    ServiceStatus,
+    ServiceType,
+)
 from app.schemas.sorting import ServiceSortField, SortOrder
+
+#: low, medium, high, critical, in the order the enum declares them.
+#:
+#: The column is TEXT, so sorting by it directly is alphabetical: critical,
+#: high, low, medium. That looks sorted at a glance, which is what makes it a
+#: nasty one.
+_BY_IMPORTANCE = case(
+    *(
+        (Service.criticality == level, rank)
+        for rank, level in enumerate(ServiceCriticality)
+    )
+)
 
 
 class ServiceRepository:
@@ -40,7 +57,7 @@ class ServiceRepository:
         ServiceSortField.SLUG: Service.slug,
         ServiceSortField.NAME: Service.name,
         ServiceSortField.STATUS: Service.status,
-        ServiceSortField.CRITICALITY: Service.criticality,
+        ServiceSortField.CRITICALITY: _BY_IMPORTANCE,
         ServiceSortField.TEAM: Service.team,
         ServiceSortField.CREATED_AT: Service.created_at,
         ServiceSortField.UPDATED_AT: Service.updated_at,
