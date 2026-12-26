@@ -19,7 +19,12 @@ export interface Citation {
   /** Where it is in a Markdown guide, as in "Mitigation › Defrag". */
   section: string | null
   excerpt: string
-  similarity: number
+  /**
+   * Null for a passage that the search did not find by itself. Short guides are
+   * read whole, and the best part of an answer is often next to the part that
+   * matched the question.
+   */
+  similarity: number | null
 }
 
 export interface AskResponse {
@@ -39,7 +44,10 @@ export interface AskResponse {
    */
   grounded: boolean
   citations: Citation[]
-  /** May exceed citations.length — useful for spotting an ignored context. */
+  /**
+   * How many passages the model was given. May exceed citations.length, which
+   * is useful for spotting an ignored context.
+   */
   retrieved_count: number
   usage: { input_tokens: number; output_tokens: number }
 }

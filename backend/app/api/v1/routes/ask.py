@@ -59,7 +59,7 @@ async def ask(
             page_number=hit.page_number,
             section=hit.section,
             excerpt=hit.content,
-            similarity=round(hit.similarity, 4),
+            similarity=None if hit.similarity is None else round(hit.similarity, 4),
         )
         for number, hit in enumerate(answer.sources, start=1)
         if number in answer.cited_indices

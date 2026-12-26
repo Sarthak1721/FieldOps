@@ -44,7 +44,13 @@ class Citation(BaseModel):
     page_number: int | None
     section: str | None
     excerpt: str = Field(description="The passage the answer drew on.")
-    similarity: float
+    similarity: float | None = Field(
+        description=(
+            "How close its meaning is to the question, 0 to 1. Null for a "
+            "passage that was not found by itself: it was read because "
+            "another part of the same guide matched."
+        )
+    )
 
 
 class AskResponse(BaseModel):
@@ -68,8 +74,8 @@ class AskResponse(BaseModel):
 
     retrieved_count: int = Field(
         description=(
-            "How many passages were retrieved, which may exceed the number "
-            "cited. Useful for spotting a model that ignored its context."
+            "How many passages the model was given, which may exceed the "
+            "number cited. Useful for spotting one that ignored its context."
         )
     )
 

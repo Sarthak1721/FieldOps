@@ -1,9 +1,9 @@
 """Guide and chunk data access, including the two searches."""
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, Select, cast, func, select, text, update
+from sqlalchemy import ColumnElement, Select, cast, func, null, select, text, update
 from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,7 +27,9 @@ class SearchHit:
     page_number: int | None
     section: str | None
     content: str
-    similarity: float
+    #: How close it is to the question. None if nobody searched for it: it was
+    #: read because the rest of its guide was found. See whole_guides below.
+    similarity: float | None
 
 
 class GuideRepository:
@@ -256,6 +258,25 @@ class GuideRepository:
             .limit(limit)
         )
 
+    async def whole_guides(
+        self, guide_ids: Collection[int], *, max_chars: int
+    ) -> list[SearchHit]:
+        """Every chunk of those guides that are no longer than `max_chars`.
+
+        In reading order. A longer guide is left out altogether.
+        """
+        short = (
+            select(GuideChunk.guide_id)
+            .where(GuideChunk.guide_id.in_(guide_ids))
+            .group_by(GuideChunk.guide_id)
+            .having(func.sum(func.length(GuideChunk.content)) <= max_chars)
+        )
+        return await self._hits(
+            self._searchable(null(), None)
+            .where(GuideChunk.guide_id.in_(short))
+            .order_by(GuideChunk.guide_id, GuideChunk.chunk_index)
+        )
+
     @staticmethod
     def _searchable(distance: ColumnElement, service_id: int | None) -> Select:
         """Every chunk that may be shown to somebody, before any searching.
@@ -311,7 +332,7 @@ class GuideRepository:
                 page_number=row.page_number,
                 section=row.section,
                 content=row.content,
-                similarity=1.0 - row.distance,
+                similarity=None if row.distance is None else 1.0 - row.distance,
             )
             for row in await self._session.execute(stmt)
         ]

@@ -147,16 +147,19 @@ async def seed(
     return service, guide
 
 
-async def every_way_in(session: AsyncSession) -> dict[str, list[SearchHit]]:
+async def every_way_in(
+    session: AsyncSession, guide: Guide
+) -> dict[str, list[SearchHit]]:
     """All the queries that hand out a guide's text.
 
-    Together, because a rule that one of them forgets is not a rule. They ask
-    for something that must be found if it may be found at all.
+    Together, because a rule that one of them forgets is not a rule. The guide
+    is asked for in a way that must find it if it may be found at all.
     """
     repository = GuideRepository(session)
     return {
         "by meaning": await repository.search_by_meaning(vector(0), limit=5),
         "by words": await repository.search_by_words("disk", vector(0), limit=5),
+        "whole": await repository.whole_guides([guide.id], max_chars=5000),
     }
 
 
@@ -165,9 +168,9 @@ async def every_way_in(session: AsyncSession) -> dict[str, list[SearchHit]]:
 
 async def test_a_guide_can_be_found_in_every_way(db_session: AsyncSession) -> None:
     """The baseline. If this fails, nothing below means anything."""
-    await seed(db_session, slug="api-1")
+    _, guide = await seed(db_session, slug="api-1")
 
-    found = await every_way_in(db_session)
+    found = await every_way_in(db_session, guide)
 
     for way, hits in found.items():
         assert [hit.content for hit in hits] == ["Disk limits."], way
@@ -176,6 +179,7 @@ async def test_a_guide_can_be_found_in_every_way(db_session: AsyncSession) -> No
         assert hits[0].section == "Mitigation", way
     assert found["by meaning"][0].similarity == pytest.approx(1.0)
     assert found["by words"][0].similarity == pytest.approx(1.0)
+    assert found["whole"][0].similarity is None, "nobody asked how similar it is"
 
 
 async def test_a_deleted_service_is_not_searchable(db_session: AsyncSession) -> None:
@@ -190,11 +194,11 @@ async def test_a_deleted_service_is_not_searchable(db_session: AsyncSession) -> 
     The control is the test above — the identical setup WITHOUT the delete
     returns a hit, so a failure here cannot be "the seed is broken".
     """
-    await seed(db_session, slug="api-2", deleted=True)
+    _, guide = await seed(db_session, slug="api-2", deleted=True)
 
-    found = await every_way_in(db_session)
+    found = await every_way_in(db_session, guide)
 
-    assert found == {"by meaning": [], "by words": []}
+    assert found == {"by meaning": [], "by words": [], "whole": []}
 
 
 async def test_deleting_one_service_does_not_hide_another(
@@ -207,9 +211,9 @@ async def test_deleting_one_service_does_not_hide_another(
     'filtered correctly' from 'returns nothing'.
     """
     await seed(db_session, slug="api-3", deleted=True)
-    await seed(db_session, slug="api-4")
+    _, survivor = await seed(db_session, slug="api-4")
 
-    found = await every_way_in(db_session)
+    found = await every_way_in(db_session, survivor)
 
     for way, hits in found.items():
         assert [hit.guide_title for hit in hits] == ["api-4 Guide"], way
@@ -226,11 +230,11 @@ async def test_only_ready_guides_are_searchable(
     Including it returns partial results that change between requests — an
     answer that is right, then wrong, then right, with nothing in any log.
     """
-    await seed(db_session, slug="api-5", status=status)
+    _, guide = await seed(db_session, slug="api-5", status=status)
 
-    found = await every_way_in(db_session)
+    found = await every_way_in(db_session, guide)
 
-    assert found == {"by meaning": [], "by words": []}
+    assert found == {"by meaning": [], "by words": [], "whole": []}
 
 
 async def test_service_filter_narrows_to_one_service(db_session: AsyncSession) -> None:
@@ -391,6 +395,22 @@ async def test_a_question_is_never_a_syntax_error(
     )
 
     assert hits == []
+
+
+# --- Reading a whole guide --------------------------------------------------
+
+
+async def test_a_long_guide_is_not_read_whole(db_session: AsyncSession) -> None:
+    """All of a 200-page guide does not fit into a question. The limit is for
+    each guide by itself, not for all of them together."""
+    _, short = await seed(db_session, slug="api-13", chunks=["a" * 60, "b" * 40])
+    _, long = await seed(db_session, slug="api-14", chunks=["c" * 60, "d" * 41])
+
+    pieces = await GuideRepository(db_session).whole_guides(
+        [long.id, short.id], max_chars=100
+    )
+
+    assert [piece.content[0] for piece in pieces] == ["a", "b"]
 
 
 # --- Recovery ---------------------------------------------------------------

@@ -1,4 +1,4 @@
-"""Finding the right pieces: both searches together.
+"""Finding the right pieces: both searches together, then the whole guide.
 
 Real Postgres and a made-up model. The model turns a text into a direction, in
 degrees, that is written down in each test. Similarity is the cosine of the
@@ -65,6 +65,8 @@ class Library:
                 _env_file=None,
                 JWT_SECRET_KEY="unit-test-secret",
                 UPLOAD_DIR=upload_dir,
+                RAG_WHOLE_GUIDE_CHARS=200,
+                RAG_CONTEXT_CHUNKS=2,
             ),
         )
 
@@ -198,3 +200,81 @@ async def test_every_piece_is_searched_together_with_its_name(
 async def test_searching_in_an_unknown_service_is_an_error(library: Library) -> None:
     with pytest.raises(NotFoundError):
         await library.guides.search("anything", service_id=999_999)
+
+
+# --- What an answer is built from -------------------------------------------
+
+
+async def evidence(
+    library: Library, *, max_guides: int = 3, min_similarity: float = 0.6
+) -> list[SearchHit]:
+    library.model.directions["What now"] = 0
+    return await library.guides.find_evidence(
+        "What now?", max_guides=max_guides, min_similarity=min_similarity
+    )
+
+
+async def test_a_short_guide_is_read_whole_and_in_order(library: Library) -> None:
+    """THE FIX IS RARELY WHERE THE PROBLEM IS DESCRIBED. The question matches
+    "Meaning", and the answer is in "Mitigation"."""
+    await library.add(
+        "Disk",
+        "## Impact\nWrites fail.\n## Meaning\nIt is full.\n## Mitigation\nDelete logs.",
+        Impact=90, Meaning=10, Mitigation=80,
+    )
+
+    pieces = await evidence(library)
+
+    assert texts(pieces) == ["Writes fail.", "It is full.", "Delete logs."]
+    # Only what was found by itself says how close it is.
+    assert [piece.similarity is not None for piece in pieces] == [False, True, False]
+
+
+async def test_of_a_long_guide_only_the_best_pieces_are_used(
+    library: Library,
+) -> None:
+    """At most RAG_CONTEXT_CHUNKS of them, which is 2 in this file."""
+    await library.add(
+        "Long",
+        "## Third\nC.\n## First\nA.\n## Second\nB.\n## Other\n" + "Long ago. " * 30,
+        Third=40, First=10, Second=20, Other=90,
+    )
+
+    assert texts(await evidence(library)) == ["A.", "B."]
+
+
+async def test_one_guide_cannot_take_every_place(library: Library) -> None:
+    """ALL FOUR pieces of the wrong guide are closer than the right one. Counted
+    in pieces, a limit of two would never get past the first guide."""
+    await library.add(
+        "Wrong",
+        "## A\nNo.\n## B\nNo.\n## C\nNo.\n## D\nNo.",
+        **{"Wrong": 10},
+    )
+    await library.add("Right", "Yes.", Right=20)
+
+    pieces = await evidence(library, max_guides=2)
+
+    assert texts(pieces) == ["No."] * 4 + ["Yes."]
+
+
+async def test_only_the_best_guides_are_used_best_first(library: Library) -> None:
+    """Whatever their ids are, and with the pieces of each kept together."""
+    await library.add("Third", "Five.", Five=40)
+    await library.add("Second", "## A\nThree.\n## B\nFour.", Three=30, Four=35)
+    await library.add("First", "## A\nOne.\n## B\nTwo.", One=10, Two=32)
+
+    pieces = await evidence(library, max_guides=2)
+
+    assert texts(pieces) == ["One.", "Two.", "Three.", "Four."]
+
+
+async def test_no_relevant_piece_means_no_evidence(library: Library) -> None:
+    """A SHORT GUIDE MUST NOT SNEAK IN AS A WHOLE. This is the refusal rule: the
+    model is only called if this list is not empty."""
+    await library.add("Unrelated", "## A\nOne.\n## B\nTwo.", One=80, Two=90)
+
+    assert await evidence(library) == []
+
+    # The control: without the floor, the same question finds the whole guide.
+    assert texts(await evidence(library, min_similarity=0.0)) == ["One.", "Two."]

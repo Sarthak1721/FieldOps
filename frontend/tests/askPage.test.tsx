@@ -21,7 +21,7 @@ const ANSWER: AskResponse = {
       page_number: null,
       section: 'Mitigation › Right after a deploy',
       excerpt: 'Undo it:\n\n```shell\nkubectl rollout undo deploy/checkout-api\n```',
-      similarity: 0.68,
+      similarity: null,
     },
   ],
   retrieved_count: 4,
@@ -49,6 +49,9 @@ describe('an answer', () => {
     expect(within(source).getByText('kubectl rollout undo deploy/checkout-api').tagName).toBe(
       'PRE',
     )
+    // This passage was read because the rest of its guide matched. There is no
+    // percentage to show, and "0%" or "NaN%" would be an accusation.
+    expect(within(source).queryByText(/%/)).toBeNull()
   })
 
   it('still shows the page of a PDF', async () => {
@@ -58,13 +61,13 @@ describe('an answer', () => {
         200,
         {
           ...ANSWER,
-          citations: [{ ...citation, page_number: 42, section: null }],
+          citations: [{ ...citation, page_number: 42, section: null, similarity: 0.71 }],
         },
       ],
     })
 
     const source = await screen.findByRole('listitem')
     expect(within(source).getByText('page 42')).toBeInTheDocument()
-    expect(within(source).getByText('68% match')).toBeInTheDocument()
+    expect(within(source).getByText('71% match')).toBeInTheDocument()
   })
 })

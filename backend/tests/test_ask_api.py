@@ -99,7 +99,7 @@ async def test_the_floor_comes_from_the_server_settings(
 
     await engineer_client.post("/api/v1/ask", json=QUESTION)
 
-    assert guides.search_calls[0]["min_similarity"] == 0.6
+    assert guides.searches[0]["min_similarity"] == 0.6
 
 
 # --- How often one person may ask -------------------------------------------
@@ -184,13 +184,13 @@ async def test_no_database_connection_is_held_while_the_model_replies(
     in_use: dict[str, int] = {}
 
     class WatchingRepository(OneHitRepository):
-        async def search_by_words(
+        async def whole_guides(
             self, *args: object, **kwargs: object
         ) -> list[SearchHit]:
             """The last thing that is read from the database."""
-            hits = await super().search_by_words(*args, **kwargs)
+            pieces = await super().whole_guides(*args, **kwargs)
             in_use["after the search"] = engine.pool.checkedout()
-            return hits
+            return pieces
 
     class WatchingLLM(FakeLLM):
         async def complete(self, **kwargs: object) -> LLMResponse:

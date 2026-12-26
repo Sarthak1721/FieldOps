@@ -68,14 +68,14 @@ class FakeLLM:
 
 
 class FakeGuideService:
-    """Returns fixed search hits without touching a database or a model."""
+    """Always finds the same thing, without a database or a model."""
 
     def __init__(self, hits: list[SearchHit] | None = None) -> None:
         self.hits = hits if hits is not None else [make_hit()]
-        self.search_calls: list[dict[str, object]] = []
+        self.searches: list[dict[str, object]] = []
 
-    async def search(self, query: str, **kwargs: object) -> list[SearchHit]:
-        self.search_calls.append({"query": query, **kwargs})
+    async def find_evidence(self, question: str, **kwargs: object) -> list[SearchHit]:
+        self.searches.append({"question": question, **kwargs})
         return self.hits
 
     async def release_connection(self) -> None:
@@ -85,7 +85,7 @@ class FakeGuideService:
 @pytest.fixture
 def settings() -> Settings:
     return Settings(
-        _env_file=None, JWT_SECRET_KEY="unit-test-secret", RAG_CONTEXT_CHUNKS=5
+        _env_file=None, JWT_SECRET_KEY="unit-test-secret", RAG_CONTEXT_GUIDES=2
     )
 
 
@@ -336,17 +336,17 @@ async def test_the_similarity_floor_comes_from_settings() -> None:
 
     await service.ask("Why?")
 
-    assert guides.search_calls[0]["min_similarity"] == 0.8
+    assert guides.searches[0]["min_similarity"] == 0.8
 
 
 async def test_context_size_is_bounded(settings: Settings) -> None:
-    """MORE CONTEXT IS NOT BETTER. Every chunk is tokens you pay for, and
+    """MORE CONTEXT IS NOT BETTER. Every guide is tokens you pay for, and
     irrelevant ones measurably degrade the answer."""
     service, guides, _llm = build(settings=settings)
 
     await service.ask("Why?")
 
-    assert guides.search_calls[0]["limit"] == 5
+    assert guides.searches[0]["max_guides"] == 2
 
 
 async def test_service_scope_is_passed_through(settings: Settings) -> None:
@@ -354,7 +354,7 @@ async def test_service_scope_is_passed_through(settings: Settings) -> None:
 
     await service.ask("Why?", service_id=14)
 
-    assert guides.search_calls[0]["service_id"] == 14
+    assert guides.searches[0]["service_id"] == 14
 
 
 # --- The question guard -----------------------------------------------------

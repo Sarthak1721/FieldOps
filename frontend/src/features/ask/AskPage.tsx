@@ -163,7 +163,7 @@ function Answer({ response }: { response: AskResponse }) {
             ? 'Nothing in the guides was close enough to this question. Try another service, or ask a lead to upload the guide that covers it.'
             : `${response.retrieved_count} passage${
                 response.retrieved_count === 1 ? ' was' : 's were'
-              } retrieved, but none could be cited in an answer.`}
+              } read, but none could be cited in an answer.`}
         </p>
       </div>
     )
@@ -203,7 +203,8 @@ function Answer({ response }: { response: AskResponse }) {
           // Worth surfacing: a large gap means the model ignored most of what
           // it was given, which is a signal about the question or the corpus.
           <span className="ml-2 font-normal text-slate-500">
-            {response.citations.length} cited of {response.retrieved_count} retrieved
+            {response.citations.length} of the {response.retrieved_count} passages that
+            were read
           </span>
         )}
       </h2>
@@ -248,9 +249,11 @@ function CitationCard({ citation }: { citation: Citation }) {
         {citation.section !== null && (
           <span className="text-slate-500">{citation.section}</span>
         )}
-        <span className="ml-auto text-xs text-slate-500">
-          {(citation.similarity * 100).toFixed(0)}% match
-        </span>
+        {citation.similarity !== null && (
+          <span className="ml-auto text-xs text-slate-500">
+            {(citation.similarity * 100).toFixed(0)}% match
+          </span>
+        )}
       </div>
       <GuideText text={citation.excerpt} />
     </li>

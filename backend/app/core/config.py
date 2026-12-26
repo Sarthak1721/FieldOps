@@ -246,12 +246,20 @@ class Settings(BaseSettings):
     # connection from the pool — indefinitely.
     LLM_TIMEOUT_SECONDS: float = 30.0
 
-    # How many retrieved chunks go into the prompt.
+    # How many guides an answer is built from.
     #
-    # More context is NOT better. Every chunk is tokens you pay for, and
-    # irrelevant chunks measurably degrade answer quality — the model has to
+    # More context is NOT better. Every guide is tokens you pay for, and
+    # irrelevant ones measurably degrade answer quality — the model has to
     # work out what to ignore. Retrieval quality beats retrieval quantity.
-    RAG_CONTEXT_CHUNKS: int = 5
+    RAG_CONTEXT_GUIDES: int = Field(default=3, ge=1)
+
+    # A guide of up to this many characters goes into the prompt whole, because
+    # the fix is often in the section below the one that matched. 5000 are
+    # about two printed pages.
+    RAG_WHOLE_GUIDE_CHARS: int = Field(default=5000, ge=0)
+
+    # Of a longer guide, this many of the best matching chunks.
+    RAG_CONTEXT_CHUNKS: int = Field(default=5, ge=1)
 
     # How similar a passage must be before it counts as evidence. When nothing
     # reaches this, the LLM is never called and the user gets a refusal, so

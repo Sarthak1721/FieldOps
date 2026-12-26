@@ -420,6 +420,58 @@ class GuideService:
         hits = merge_rankings(by_meaning, by_words)
         return [hit for hit in hits if hit.similarity >= min_similarity][:limit]
 
+    async def find_evidence(
+        self,
+        question: str,
+        *,
+        service_id: int | None = None,
+        max_guides: int,
+        min_similarity: float,
+    ) -> list[SearchHit]:
+        """What an answer should be built from: the best guides, best first.
+
+        FIND WITH SMALL PIECES, ANSWER WITH THE WHOLE GUIDE. A small piece is
+        found precisely, but it is rarely the entire answer. "Checkout returns
+        502, what do I do?" matches the section that describes the problem, and
+        the fix is in the section below it. So a short guide comes back
+        complete and in reading order. Of a long one, only the best pieces.
+
+        COUNTED IN GUIDES, NOT IN PIECES. A short guide is four or five pieces
+        that all carry its name and all look alike to a search. The five best
+        pieces are often one guide, five times, and if that is the wrong guide
+        then there is no second chance.
+
+        Empty if nothing reaches `min_similarity`. What the rest of a guide
+        says never makes up for a question that matched none of it.
+        """
+        hits = await self.search(
+            question,
+            service_id=service_id,
+            limit=2 * CANDIDATES,   # all of them
+            min_similarity=min_similarity,
+        )
+        if not hits:
+            return []
+
+        found: dict[int, list[SearchHit]] = {}
+        for hit in hits:
+            if hit.guide_id in found or len(found) < max_guides:
+                found.setdefault(hit.guide_id, []).append(hit)
+
+        whole: dict[int, list[SearchHit]] = {}
+        for piece in await self._repository.whole_guides(
+            found, max_chars=self._settings.RAG_WHOLE_GUIDE_CHARS
+        ):
+            whole.setdefault(piece.guide_id, []).append(piece)
+
+        evidence: list[SearchHit] = []
+        for guide_id, best in found.items():
+            # A piece that was found by itself keeps its similarity.
+            known = {hit.chunk_id: hit for hit in best}
+            pieces = whole.get(guide_id) or best[: self._settings.RAG_CONTEXT_CHUNKS]
+            evidence += [known.get(piece.chunk_id, piece) for piece in pieces]
+        return evidence
+
     async def release_connection(self) -> None:
         """Give this request's database connection back to the pool.
 
