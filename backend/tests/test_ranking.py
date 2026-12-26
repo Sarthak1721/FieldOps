@@ -27,6 +27,17 @@ def test_a_chunk_found_by_both_searches_beats_one_found_by_either() -> None:
     assert ids(merge_rankings(ranking(1, 2), ranking(3, 2))) == [2, 1, 3]
 
 
+def test_first_place_in_one_search_beats_last_place_in_both() -> None:
+    """Thirty hits each, as in the app. A chunk that both searches barely found
+    is not better than one that a search puts first and the other misses."""
+    first = ranking(1, *range(100, 128), 2)
+    second = ranking(*range(200, 229), 2)
+
+    merged = ids(merge_rankings(first, second))
+
+    assert merged.index(1) < merged.index(2)
+
+
 def test_nothing_that_either_search_found_is_lost_or_repeated() -> None:
     merged = merge_rankings(ranking(1, 2, 3), ranking(3, 4))
 

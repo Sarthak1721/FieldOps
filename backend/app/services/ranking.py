@@ -5,17 +5,25 @@ from collections.abc import Sequence
 
 from app.repositories.guide import SearchHit
 
-#: From the paper that introduced this method (Cormack et al., 2009). The
-#: larger it is, the less first place is worth compared to tenth, and the more
-#: it counts to be found by both searches.
-_RANK_OFFSET = 60
+#: The larger this is, the less first place is worth compared to tenth, and the
+#: more it counts to be found by both searches at all.
+#:
+#: NOT THE USUAL 60. That number is from the paper that introduced this method
+#: (Cormack et al., 2009), where the rankings had a thousand entries. Ours have
+#: thirty, and with 60 the LAST place in both of them (2/90) beats the first
+#: place in one (1/61). With 5, first in one is worth as much as seventh in both.
+#:
+#: A right guide is among the best five for 71 of the 85 questions in
+#: evaluation/ with 5, and for 66 with 60. Anything from 1 to 10 does about as
+#: well as 5.
+_RANK_OFFSET = 5
 
 
 def merge_rankings(*rankings: Sequence[SearchHit]) -> list[SearchHit]:
     """One list from several, best first. RECIPROCAL RANK FUSION.
 
-    A chunk gets 1 / (60 + position) from every list it is in, and the points
-    are added up. So being high in one list is good, and being in both is
+    A chunk gets 1 / (5 + position) from every list it is in, and the points
+    are added up. So being high in one list is good, and being high in both is
     better.
 
     POSITIONS AND NOT SCORES, because the scores cannot be compared. The search
