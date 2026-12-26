@@ -3,8 +3,18 @@
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import ColumnElement, Select, cast, func, null, select, text, update
-from sqlalchemy.dialects.postgresql import TSQUERY
+from sqlalchemy import (
+    ColumnElement,
+    Select,
+    Text,
+    cast,
+    func,
+    null,
+    select,
+    text,
+    update,
+)
+from sqlalchemy.dialects.postgresql import ARRAY, TSQUERY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.guide import Guide, GuideChunk, GuideStatus
@@ -59,6 +69,29 @@ class GuideRepository:
             .order_by(Guide.created_at.desc(), Guide.id.desc())
         )
         return result.scalars().all()
+
+    async def find_by_name(
+        self, names: Sequence[str], *, service_id: int
+    ) -> dict[str, Guide]:
+        """For each of these names, the guide that is called like that.
+
+        Runbooks are named after the alert they are for, so this needs no search
+        and no AI, and the answer is never merely similar. Names without a guide
+        are left out.
+
+        `service_id` only decides between two guides with the same name. An alert
+        about checkout may be explained in a guide of what checkout runs on.
+        """
+        wanted = func.unnest(cast(names, ARRAY(Text))).column_valued("wanted")
+        rows = await self._session.execute(
+            select(wanted, Guide)
+            .distinct(wanted)
+            .join(Guide, self._bare(Guide.title) == self._bare(wanted))
+            .join(Service, Service.id == Guide.service_id)
+            .where(Guide.status == GuideStatus.READY, Service.deleted_at.is_(None))
+            .order_by(wanted, (Guide.service_id == service_id).desc(), Guide.id.desc())
+        )
+        return {name: guide for name, guide in rows}
 
     def add(self, guide: Guide) -> Guide:
         self._session.add(guide)
@@ -276,6 +309,12 @@ class GuideRepository:
             .where(GuideChunk.guide_id.in_(short))
             .order_by(GuideChunk.guide_id, GuideChunk.chunk_index)
         )
+
+    @staticmethod
+    def _bare(name: ColumnElement[str]) -> ColumnElement[str]:
+        """Without capitals, spaces and punctuation, so that a guide called
+        "Kube pod crash looping" is the one for `KubePodCrashLooping`."""
+        return func.regexp_replace(func.lower(name), "[[:space:][:punct:]]", "", "g")
 
     @staticmethod
     def _searchable(distance: ColumnElement, service_id: int | None) -> Select:

@@ -91,6 +91,41 @@ class AlertReceipt(BaseModel):
     incident_id: int | None
 
 
+class AlertRead(BaseModel):
+    """One of the alerts behind an incident."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    name: str
+    description: str | None
+    labels: dict[str, str] = Field(description="What exactly is affected.")
+    source_url: str | None
+    started_at: datetime
+    ended_at: datetime | None = Field(description="Null while it is firing.")
+
+
+class GuideName(BaseModel):
+    """Enough of a guide to link to it."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    title: str
+
+
+class IncidentAlerts(BaseModel):
+    """The alerts behind an incident, and the guides that are named after them."""
+
+    alerts: list[AlertRead] = Field(
+        description="What is still firing first. No more than 100."
+    )
+    total: int = Field(description="How many there are, also beyond the 100.")
+    guides: list[GuideName] = Field(
+        description="In the order of the alerts, so the first one comes first."
+    )
+
+
 class AlertKeyRead(BaseModel):
     """The key of a service, WITHOUT the key.
 

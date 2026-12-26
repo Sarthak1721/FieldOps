@@ -70,6 +70,26 @@ class AlertRepository:
 
     # --- Alerts -------------------------------------------------------------
 
+    async def list_for_incident(
+        self, incident_id: int, *, limit: int
+    ) -> Sequence[Alert]:
+        """What is still firing first, and of those what began first."""
+        result = await self._session.execute(
+            select(Alert)
+            .where(Alert.incident_id == incident_id)
+            .order_by(Alert.ended_at.desc().nulls_first(), Alert.started_at, Alert.id)
+            .limit(limit)
+        )
+        return result.scalars().all()
+
+    async def count_for_incident(self, incident_id: int) -> int:
+        result = await self._session.execute(
+            select(func.count())
+            .select_from(Alert)
+            .where(Alert.incident_id == incident_id)
+        )
+        return result.scalar_one()
+
     async def save(self, incident_id: int, alerts: Sequence[dict[str, Any]]) -> None:
         """Store what a message says about these alerts, new or known.
 

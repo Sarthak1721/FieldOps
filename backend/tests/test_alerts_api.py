@@ -6,6 +6,7 @@ is a promise of the database and of a lock, and neither can be pretended.
 
 import asyncio
 import json
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
@@ -17,9 +18,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import BusinessRuleError
 from app.models.alert import Alert, AlertKey
+from app.models.guide import Guide, GuideStatus
 from app.models.incident import Incident, IncidentSeverity, IncidentStatus
 from app.models.service import ServiceStatus
 from app.repositories.alert import AlertRepository
+from app.repositories.guide import GuideRepository
 from app.repositories.incident import IncidentRepository
 from app.repositories.service import ServiceRepository
 from app.schemas.alert import AlertMessage
@@ -30,6 +33,7 @@ from tests.test_incidents_api import (
     INCIDENTS,
     SERVICES,
     make_service,
+    open_incident,
     resolve,
     status_of,
 )
@@ -133,6 +137,10 @@ class Monitoring:
     async def incident(self, incident_id: int) -> dict[str, Any]:
         return (await self.people.get(f"{INCIDENTS}/{incident_id}")).json()
 
+    async def alerts(self, incident_id: int) -> dict[str, Any]:
+        response = await self.people.get(f"{INCIDENTS}/{incident_id}/alerts")
+        return response.json()
+
     async def service_status(self) -> str:
         return await status_of(self.people, self.service_id)
 
@@ -146,6 +154,37 @@ async def connect(client: AsyncClient, slug: str = "checkout-api") -> Monitoring
 @pytest.fixture
 async def monitoring(lead_client: AsyncClient) -> Monitoring:
     return await connect(lead_client)
+
+
+AddGuide = Callable[..., Awaitable[int]]
+
+
+@pytest.fixture
+def add_guide(monitoring: Monitoring, db_session: AsyncSession) -> AddGuide:
+    """Puts a guide into the database, without a file and without reading it."""
+
+    async def add(
+        title: str,
+        *,
+        service_id: int = monitoring.service_id,
+        status: GuideStatus = GuideStatus.READY,
+    ) -> int:
+        number = await db_session.scalar(select(func.count()).select_from(Guide))
+        guide = Guide(
+            service_id=service_id,
+            title=title,
+            original_filename="guide.md",
+            stored_filename=f"{number}.md",
+            content_hash=f"{number:064}",
+            byte_size=1,
+            status=status,
+            uploaded_by_id=await db_session.scalar(select(AlertKey.created_by_id)),
+        )
+        db_session.add(guide)
+        await db_session.commit()
+        return guide.id
+
+    return add
 
 
 # --- Opening ----------------------------------------------------------------
@@ -481,6 +520,149 @@ async def test_somebody_who_comes_too_late_is_told_why(
     assert taking.status_code == 422
 
 
+# --- What the incident page needs --------------------------------------------
+
+
+async def test_an_incident_knows_its_alerts(monitoring: Monitoring) -> None:
+    """What is still firing is what matters, so that comes first."""
+
+    def at(hour: int) -> dict[str, str]:
+        return {"startsAt": f"2026-01-05T{hour:02}:00:00Z"}
+
+    receipt = await monitoring.send(
+        message(
+            alert("stopped") | at(1),
+            alert("second") | at(3),
+            alert("first") | at(2) | {"generatorURL": "https://prometheus.example"},
+        )
+    )
+    await monitoring.send(message(alert("stopped", status="resolved") | at(1)))
+
+    found = await monitoring.alerts(receipt["incident_id"])
+
+    assert [one["labels"]["pod"] for one in found["alerts"]] == [
+        "first",
+        "second",
+        "stopped",
+    ]
+    assert [one["ended_at"] is None for one in found["alerts"]] == [True, True, False]
+    assert found["total"] == 3
+    first = found["alerts"][0]
+    assert first["name"] == "KubePodCrashLooping"
+    assert first["description"] == "Pod is crash looping."
+    assert first["source_url"] == "https://prometheus.example"
+    assert first["started_at"] == "2026-01-05T02:00:00Z"
+
+
+async def test_no_more_alerts_than_anybody_reads(monitoring: Monitoring) -> None:
+    """Message after message with new pods, for as long as it takes to fix."""
+    receipt = await monitoring.send(message(*[alert(f"a-{n}") for n in range(70)]))
+    await monitoring.send(message(*[alert(f"b-{n}") for n in range(70)]))
+
+    found = await monitoring.alerts(receipt["incident_id"])
+
+    assert len(found["alerts"]) == 100
+    assert found["total"] == 140
+
+
+async def test_the_guide_with_the_name_of_the_alert_is_the_one(
+    monitoring: Monitoring, add_guide: AddGuide
+) -> None:
+    """However it is spelled. A guide that is only similar is what the search is
+    for, and what this must not claim to have found."""
+    guide = await add_guide("Kube pod crash-looping")
+    await add_guide("KubePodCrashLooping on checkout")
+    await add_guide("KubePodNotReady")
+
+    receipt = await monitoring.send(REAL_MESSAGE)
+
+    found = await monitoring.alerts(receipt["incident_id"])
+    assert found["guides"] == [{"id": guide, "title": "Kube pod crash-looping"}]
+
+
+async def test_a_guide_that_comes_during_the_outage_counts(
+    monitoring: Monitoring, add_guide: AddGuide
+) -> None:
+    receipt = await monitoring.send(REAL_MESSAGE)
+    assert (await monitoring.alerts(receipt["incident_id"]))["guides"] == []
+
+    guide = await add_guide("KubePodCrashLooping")
+
+    found = await monitoring.alerts(receipt["incident_id"])
+    assert [one["id"] for one in found["guides"]] == [guide]
+
+
+async def test_each_alert_gets_its_own_guide(
+    monitoring: Monitoring, add_guide: AddGuide
+) -> None:
+    """What broke first may well be what broke the rest, so that comes first."""
+    disk, pods = await add_guide("DiskFull"), await add_guide("KubePodCrashLooping")
+
+    receipt = await monitoring.send(
+        message(
+            alert("late", alertname="Disk full"),
+            alert("early") | {"startsAt": "2026-01-05T02:00:00Z"},
+            alert("later", alertname="DiskFull"),
+        )
+    )
+
+    found = await monitoring.alerts(receipt["incident_id"])
+    assert [one["id"] for one in found["guides"]] == [pods, disk]
+
+
+async def test_of_two_guides_with_the_same_name_the_own_one_wins(
+    monitoring: Monitoring, add_guide: AddGuide, lead_client: AsyncClient
+) -> None:
+    kubernetes = await make_service(lead_client, "kubernetes")
+    own = await add_guide("KubePodCrashLooping", service_id=monitoring.service_id)
+    # Newer, and that is what decides between two that are both elsewhere.
+    await add_guide("KubePodCrashLooping", service_id=kubernetes)
+
+    receipt = await monitoring.send(REAL_MESSAGE)
+
+    found = await monitoring.alerts(receipt["incident_id"])
+    assert [one["id"] for one in found["guides"]] == [own]
+
+
+async def test_a_guide_that_cannot_be_read_is_not_offered(
+    monitoring: Monitoring, add_guide: AddGuide, lead_client: AsyncClient
+) -> None:
+    gone = await make_service(lead_client, "gone")
+    await add_guide("KubePodCrashLooping", service_id=gone)
+    await add_guide("KubePodCrashLooping", status=GuideStatus.FAILED)
+    await lead_client.delete(f"{SERVICES}/{gone}")
+
+    receipt = await monitoring.send(REAL_MESSAGE)
+
+    assert (await monitoring.alerts(receipt["incident_id"]))["guides"] == []
+
+
+async def test_names_in_other_alphabets_are_not_all_the_same(
+    monitoring: Monitoring, add_guide: AddGuide
+) -> None:
+    """Keeping only a to z would leave "90" of both."""
+    guide = await add_guide("डिस्क-90")
+    await add_guide("सर्वर 90")
+
+    receipt = await monitoring.send(message(alert(alertname="डिस्क 90")))
+
+    found = await monitoring.alerts(receipt["incident_id"])
+    assert [one["id"] for one in found["guides"]] == [guide]
+
+
+async def test_an_incident_that_a_person_opened_has_no_alerts(
+    monitoring: Monitoring,
+) -> None:
+    await monitoring.send(message())
+    incident = await open_incident(monitoring.people, monitoring.service_id)
+
+    found = await monitoring.alerts(incident["id"])
+
+    assert found == {"alerts": [], "total": 0, "guides": []}
+    missing = await monitoring.people.get(f"{INCIDENTS}/999999/alerts")
+    assert missing.status_code == 404
+
+
 # --- Titles -----------------------------------------------------------------
 
 
@@ -737,6 +919,7 @@ async def report(
             AlertRepository(session),
             SlowLookup(session, has_looked or asyncio.Event()),
             ServiceRepository(session),
+            GuideRepository(session),
             session,
         )
         key = AlertKey(service_id=world.service_id)   # only says which service

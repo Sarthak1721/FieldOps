@@ -1,4 +1,5 @@
-"""Alerts: where a monitoring system reports, and the key it needs for that."""
+"""Alerts: where a monitoring system reports, the key it needs for that, and
+what it has reported about an incident."""
 
 from typing import Annotated
 
@@ -14,12 +15,16 @@ from app.schemas.alert import (
     AlertKeyCreated,
     AlertKeyRead,
     AlertMessage,
+    AlertRead,
     AlertReceipt,
+    GuideName,
+    IncidentAlerts,
 )
 
 router = APIRouter(tags=["alerts"])
 
 ServiceIdPath = Annotated[int, Path(ge=1, description="Service primary key.")]
+IncidentIdPath = Annotated[int, Path(ge=1, description="Incident id.")]
 
 
 @router.post(
@@ -47,6 +52,28 @@ async def receive_alerts(
     same problem.
     """
     return await alerts.receive(sender, message)
+
+
+@router.get(
+    "/incidents/{incident_id}/alerts",
+    response_model=IncidentAlerts,
+    status_code=status.HTTP_200_OK,
+    summary="The alerts behind an incident",
+    responses={404: {"description": "No such incident."}},
+)
+async def list_incident_alerts(
+    incident_id: IncidentIdPath,
+    alerts: AlertServiceDep,
+    _user: AnyAuthenticatedUser,
+) -> IncidentAlerts:
+    """With the guides that have the same name as one of the alerts. Empty for
+    an incident that a person opened."""
+    found, total, guides = await alerts.for_incident(incident_id)
+    return IncidentAlerts(
+        alerts=[AlertRead.model_validate(alert) for alert in found],
+        total=total,
+        guides=[GuideName.model_validate(guide) for guide in guides],
+    )
 
 
 @router.get(

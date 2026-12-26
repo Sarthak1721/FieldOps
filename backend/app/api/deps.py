@@ -97,6 +97,13 @@ def get_incident_service(
 
 IncidentServiceDep = Annotated[IncidentService, Depends(get_incident_service)]
 
+#: Routes occasionally need settings directly (upload size limits).
+SettingsDep = Annotated[Settings, Depends(get_settings)]
+
+
+def get_guide_repository(session: DbSession) -> GuideRepository:
+    return GuideRepository(session)
+
 
 def get_alert_repository(session: DbSession) -> AlertRepository:
     return AlertRepository(session)
@@ -106,19 +113,13 @@ def get_alert_service(
     repository: Annotated[AlertRepository, Depends(get_alert_repository)],
     incidents: Annotated[IncidentRepository, Depends(get_incident_repository)],
     services: Annotated[ServiceRepository, Depends(get_service_repository)],
+    guides: Annotated[GuideRepository, Depends(get_guide_repository)],
     session: DbSession,
 ) -> AlertService:
-    return AlertService(repository, incidents, services, session)
+    return AlertService(repository, incidents, services, guides, session)
 
 
 AlertServiceDep = Annotated[AlertService, Depends(get_alert_service)]
-
-#: Routes occasionally need settings directly (upload size limits).
-SettingsDep = Annotated[Settings, Depends(get_settings)]
-
-
-def get_guide_repository(session: DbSession) -> GuideRepository:
-    return GuideRepository(session)
 
 
 def get_guide_service(

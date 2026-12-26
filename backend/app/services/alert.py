@@ -17,11 +17,13 @@ from app.core.exceptions import (
 )
 from app.core.security import hash_key
 from app.core.text import storable
-from app.models.alert import AlertKey
+from app.models.alert import Alert, AlertKey
+from app.models.guide import Guide
 from app.models.incident import Incident, IncidentSeverity
 from app.models.service import Service, ServiceStatus
 from app.models.user import User
 from app.repositories.alert import AlertRepository
+from app.repositories.guide import GuideRepository
 from app.repositories.incident import IncidentRepository
 from app.repositories.service import ServiceRepository
 from app.schemas.alert import AlertMessage, AlertReceipt, ReceivedAlert
@@ -33,8 +35,9 @@ logger = logging.getLogger(__name__)
 #: in a commit where it should not be. The secret scan in CI looks for it.
 KEY_PREFIX = "fieldops_"
 
-#: How many alerts of one message are stored. A thousand broken pods are the
-#: same problem as a hundred, and nobody reads the list that far.
+#: How many alerts of one message are stored, and how many of one incident are
+#: shown. A thousand broken pods are the same problem as a hundred, and nobody
+#: reads the list that far.
 MAX_ALERTS = 100
 
 #: What stands where a person would have written what fixed it.
@@ -74,11 +77,13 @@ class AlertService:
         repository: AlertRepository,
         incident_repository: IncidentRepository,
         service_repository: ServiceRepository,
+        guide_repository: GuideRepository,
         session: AsyncSession,
     ) -> None:
         self._repository = repository
         self._incidents = incident_repository
         self._services = service_repository
+        self._guides = guide_repository
         self._session = session
 
     # --- Messages -----------------------------------------------------------
@@ -193,6 +198,34 @@ class AlertService:
         if incident.severity is IncidentSeverity.CRITICAL:
             await outage.end_if_over(service, self._incidents)
         return "closed"
+
+    # --- Reading ------------------------------------------------------------
+
+    async def for_incident(
+        self, incident_id: int
+    ) -> tuple[Sequence[Alert], int, Sequence[Guide]]:
+        """The alerts of an incident, how many there are, and their guides.
+
+        THE GUIDES ARE LOOKED UP NOW, and not when the alert arrived. Half an
+        hour into an outage somebody writes the one that was missing, and that
+        is when everybody needs to find it.
+        """
+        incident = await self._incidents.get_by_id(incident_id)
+        if incident is None:
+            raise NotFoundError("Incident", incident_id)
+
+        alerts = await self._repository.list_for_incident(
+            incident_id, limit=MAX_ALERTS
+        )
+        total = await self._repository.count_for_incident(incident_id)
+        names = list(dict.fromkeys(alert.name for alert in alerts))
+        named = await self._guides.find_by_name(
+            names, service_id=incident.service_id
+        )
+        # In the order of the alerts, and each only once: "Disk full" and
+        # "DiskFull" are two names for the same guide.
+        guides = list(dict.fromkeys(named[name] for name in names if name in named))
+        return alerts, total, guides
 
     # --- Keys ---------------------------------------------------------------
 
