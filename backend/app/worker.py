@@ -1,4 +1,4 @@
-"""The worker: turns uploaded manuals into searchable passages.
+"""The worker: turns uploaded guides into searchable passages.
 
     python -m app.worker
 
@@ -10,11 +10,11 @@ things:
 
   * EVERYONE ELSE WAITED. pypdf is plain Python, so while it read a 300-page
     PDF the server could do nothing else. Even /health took 1.3 seconds.
-  * WORK WAS LOST. The queue lived in memory. A manual still waiting when the
+  * WORK WAS LOST. The queue lived in memory. A guide still waiting when the
     server stopped stayed "queued" for good, and uploading it again was
     refused as a duplicate.
 
-THE QUEUE IS THE manuals TABLE
+THE QUEUE IS THE guides TABLE
 
 A row with status PENDING is a job. The upload commits that row anyway, so a
 job survives any restart, and there is no Redis or Celery to run, watch or
@@ -28,7 +28,7 @@ cut, its connection closes, Postgres lets go of the lock, and the next worker
 takes over.
 
 That is also what makes cleaning up safe. Whoever holds the lock knows that
-nobody else is working, so a manual still marked PROCESSING was abandoned.
+nobody else is working, so a guide still marked PROCESSING was abandoned.
 """
 
 import asyncio
@@ -40,10 +40,10 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.lock import ProcessLock, process_lock
 from app.db.session import dispose_engine, get_engine, get_sessionmaker
-from app.repositories.asset import AssetRepository
-from app.repositories.manual import ManualRepository
+from app.repositories.guide import GuideRepository
+from app.repositories.service import ServiceRepository
 from app.services.embedding import get_embedding_model
-from app.services.manual import ManualService
+from app.services.guide import GuideService
 
 # Named explicitly: under `python -m`, __name__ is "__main__".
 logger = logging.getLogger("app.worker")
@@ -109,13 +109,13 @@ async def _wait_for(lock: ProcessLock, stop: asyncio.Event) -> bool:
 
 
 async def fail_abandoned() -> None:
-    """Fail every manual that a worker started and never finished.
+    """Fail every guide that a worker started and never finished.
 
-    Only safe while holding the lock. See ManualRepository.fail_interrupted
+    Only safe while holding the lock. See GuideRepository.fail_interrupted
     for why these are failed rather than tried again.
     """
     async with get_sessionmaker()() as session:
-        count = await ManualRepository(session).fail_interrupted(
+        count = await GuideRepository(session).fail_interrupted(
             INTERRUPTED_MESSAGE
         )
         await session.commit()
@@ -123,26 +123,26 @@ async def fail_abandoned() -> None:
     if count:
         # WARNING, not INFO: work was lost, and the person who uploaded it has
         # not been told.
-        logger.warning("Marked %s interrupted manual(s) as failed", count)
+        logger.warning("Marked %s interrupted guide(s) as failed", count)
 
 
 async def process_next() -> bool:
-    """Index the oldest queued manual. False if the queue was empty."""
+    """Index the oldest queued guide. False if the queue was empty."""
     async with get_sessionmaker()() as session:
-        service = ManualService(
-            ManualRepository(session),
-            AssetRepository(session),
+        guides = GuideService(
+            GuideRepository(session),
+            ServiceRepository(session),
             get_embedding_model(),
             session,
             get_settings(),
         )
 
-        manual_id = await service.claim_next()
-        if manual_id is None:
+        guide_id = await guides.claim_next()
+        if guide_id is None:
             return False
 
         try:
-            await service.process(manual_id)
+            await guides.process(guide_id)
         except Exception:  # noqa: BLE001 - process() has logged and recorded it
             # ONE BAD PDF MUST NOT STOP THE QUEUE.
             #
@@ -161,7 +161,7 @@ async def _sleep(stop: asyncio.Event, seconds: float) -> None:
 
 
 def _stop_on_signal(stop: asyncio.Event) -> None:
-    """On Ctrl+C or `docker compose stop`, finish the current manual and exit."""
+    """On Ctrl+C or `docker compose stop`, finish the current guide and exit."""
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGINT, signal.SIGTERM):
         try:

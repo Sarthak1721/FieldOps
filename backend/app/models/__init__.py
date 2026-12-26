@@ -12,14 +12,14 @@ does not know about.
 That failure is silent and destructive. This file is the guard against it.
 """
 
-from app.models.asset import (
-    Asset,
-    AssetCriticality,
-    AssetStatus,
-    AssetType,
+from app.models.guide import Guide, GuideChunk, GuideStatus
+from app.models.incident import Incident, IncidentSeverity, IncidentStatus
+from app.models.service import (
+    Service,
+    ServiceCriticality,
+    ServiceStatus,
+    ServiceType,
 )
-from app.models.inspection import Inspection, InspectionResult
-from app.models.manual import Manual, ManualChunk, ManualStatus
 from app.models.token import RevokedToken
 from app.models.user import User, UserRole
 
@@ -27,16 +27,17 @@ from app.models.user import User, UserRole
 # flagging these imports as unused — they exist for their side effect
 # (registering the mapping) as much as for re-export.
 __all__ = [
-    "Asset",
-    "AssetCriticality",
-    "AssetStatus",
-    "AssetType",
-    "Inspection",
-    "InspectionResult",
-    "Manual",
-    "ManualChunk",
-    "ManualStatus",
+    "Guide",
+    "GuideChunk",
+    "GuideStatus",
+    "Incident",
+    "IncidentSeverity",
+    "IncidentStatus",
     "RevokedToken",
+    "Service",
+    "ServiceCriticality",
+    "ServiceStatus",
+    "ServiceType",
     "User",
     "UserRole",
 ]

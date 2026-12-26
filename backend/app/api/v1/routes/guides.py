@@ -1,4 +1,4 @@
-"""Manual upload and semantic search."""
+"""Guide upload and semantic search."""
 
 from typing import Annotated
 
@@ -13,57 +13,57 @@ from fastapi import (
 
 from app.api.deps import (
     AnyAuthenticatedUser,
-    CurrentSupervisor,
-    ManualServiceDep,
+    CurrentLead,
+    GuideServiceDep,
     SettingsDep,
 )
 from app.core.exceptions import BusinessRuleError
-from app.schemas.manual import (
-    ManualRead,
+from app.schemas.guide import (
+    GuideRead,
     SearchRequest,
     SearchResponse,
     SearchResult,
 )
 
-router = APIRouter(tags=["manuals"])
+router = APIRouter(tags=["guides"])
 
-AssetIdPath = Annotated[int, Path(ge=1)]
-ManualIdPath = Annotated[int, Path(ge=1)]
+ServiceIdPath = Annotated[int, Path(ge=1)]
+GuideIdPath = Annotated[int, Path(ge=1)]
 
 
 @router.post(
-    "/assets/{asset_id}/manuals",
-    response_model=ManualRead,
+    "/services/{service_id}/guides",
+    response_model=GuideRead,
     # 202 ACCEPTED, not 201 CREATED.
     #
     # 201 promises the resource is ready. Here the row exists but is not yet
-    # searchable — parsing and embedding a 200-page manual takes tens of
+    # searchable — parsing and embedding a 200-page guide takes tens of
     # seconds. 202 means precisely "accepted for processing, not finished",
     # and the status field tells the client when to stop polling.
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Upload an equipment manual (PDF)",
+    summary="Upload a guide (PDF)",
     responses={
-        403: {"description": "Requires supervisor or admin."},
-        404: {"description": "No such asset."},
+        403: {"description": "Requires lead or admin."},
+        404: {"description": "No such service."},
         409: {"description": "This document is already attached."},
         413: {"description": "File too large."},
         422: {"description": "Not a PDF, or empty."},
     },
 )
-async def upload_manual(
-    asset_id: AssetIdPath,
-    service: ManualServiceDep,
+async def upload_guide(
+    service_id: ServiceIdPath,
+    guides: GuideServiceDep,
     settings: SettingsDep,
-    uploader: CurrentSupervisor,
+    uploader: CurrentLead,
     file: Annotated[UploadFile, File(description="The PDF.")],
     title: Annotated[str | None, Form(max_length=300)] = None,
-) -> ManualRead:
+) -> GuideRead:
     """Accept a PDF and queue it for indexing.
 
-    SUPERVISORS AND ADMINS ONLY. Manuals are the evidence base every future
+    LEADS AND ADMINS ONLY. Guides are the evidence base every future
     answer is grounded in — anyone who can upload one can influence what the
-    system tells every technician. That is a higher bar than logging an
-    inspection.
+    system tells every engineer. That is a higher bar than opening an
+    incident.
 
     THE SIZE CHECK HAPPENS WHILE STREAMING, before the whole body is in
     memory. Reading first and checking afterwards means a 2GB upload is
@@ -83,9 +83,9 @@ async def upload_manual(
             )
         chunks.append(data)
 
-    manual = await service.upload(
-        asset_id,
-        filename=file.filename or "manual.pdf",
+    guide = await guides.upload(
+        service_id,
+        filename=file.filename or "guide.pdf",
         content=b"".join(chunks),
         title=title,
         uploaded_by=uploader,
@@ -94,71 +94,71 @@ async def upload_manual(
     # NOTHING TO HAND OVER. The row is committed with status PENDING, and that
     # row IS the job: the worker process picks it up within a second or so.
     # See app/worker.py for why the work does not happen here.
-    return ManualRead.model_validate(manual)
+    return GuideRead.model_validate(guide)
 
 
 @router.get(
-    "/assets/{asset_id}/manuals",
-    response_model=list[ManualRead],
+    "/services/{service_id}/guides",
+    response_model=list[GuideRead],
     status_code=status.HTTP_200_OK,
-    summary="List an asset's manuals",
-    responses={404: {"description": "No such asset."}},
+    summary="List a service's guides",
+    responses={404: {"description": "No such service."}},
 )
-async def list_manuals(
-    asset_id: AssetIdPath,
-    service: ManualServiceDep,
+async def list_guides(
+    service_id: ServiceIdPath,
+    guides: GuideServiceDep,
     _user: AnyAuthenticatedUser,
-) -> list[ManualRead]:
+) -> list[GuideRead]:
     """Includes ingestion status, so a client can poll after uploading."""
-    manuals = await service.list_for_asset(asset_id)
-    return [ManualRead.model_validate(m) for m in manuals]
+    items = await guides.list_for_service(service_id)
+    return [GuideRead.model_validate(guide) for guide in items]
 
 
 @router.get(
-    "/manuals/{manual_id}",
-    response_model=ManualRead,
+    "/guides/{guide_id}",
+    response_model=GuideRead,
     status_code=status.HTTP_200_OK,
-    summary="Get one manual",
-    responses={404: {"description": "No such manual."}},
+    summary="Get one guide",
+    responses={404: {"description": "No such guide."}},
 )
-async def get_manual(
-    manual_id: ManualIdPath,
-    service: ManualServiceDep,
+async def get_guide(
+    guide_id: GuideIdPath,
+    guides: GuideServiceDep,
     _user: AnyAuthenticatedUser,
-) -> ManualRead:
+) -> GuideRead:
     """The polling endpoint: watch `status` move pending → ready or failed."""
-    manual = await service.get(manual_id)
-    return ManualRead.model_validate(manual)
+    guide = await guides.get(guide_id)
+    return GuideRead.model_validate(guide)
 
 
 @router.post(
-    "/manuals/search",
+    "/guides/search",
     response_model=SearchResponse,
     status_code=status.HTTP_200_OK,
-    summary="Semantic search over indexed manuals",
-    responses={404: {"description": "No such asset."}},
+    summary="Semantic search over indexed guides",
+    responses={404: {"description": "No such service."}},
 )
-async def search_manuals(
+async def search_guides(
     payload: SearchRequest,
-    service: ManualServiceDep,
+    guides: GuideServiceDep,
     _user: AnyAuthenticatedUser,
 ) -> SearchResponse:
     """Find passages by MEANING rather than by keyword.
 
-    "bearing running hot" retrieves a paragraph about excessive shaft
-    temperature even though the two share almost no words — that is what the
-    embedding buys you over `LIKE '%bearing%'`.
+    "the pod keeps restarting" retrieves a paragraph about containers in a
+    crash loop even though the two share almost no words — that is what the
+    embedding buys you over `LIKE '%restarting%'`.
 
     Any authenticated user may search: reading documentation is the core
-    thing a technician needs the system for.
+    thing an engineer needs the system for.
 
     A POST despite being a read, because the query can be long, can need
     escaping, and — once Phase 6B feeds it to an LLM — should not be sitting
     in every proxy access log between here and the client.
     """
-    hits = await service.search(
+    hits = await guides.search(
         payload.query,
-        asset_id=payload.asset_id,
+        service_id=payload.service_id,
         limit=payload.limit,
         min_similarity=payload.min_similarity,
     )
@@ -168,8 +168,8 @@ async def search_manuals(
         results=[
             SearchResult(
                 chunk_id=hit.chunk_id,
-                manual_id=hit.manual_id,
-                manual_title=hit.manual_title,
+                guide_id=hit.guide_id,
+                guide_title=hit.guide_title,
                 page_number=hit.page_number,
                 content=hit.content,
                 similarity=round(hit.similarity, 4),

@@ -1,13 +1,16 @@
-"""Equipment manuals and their embedded chunks — the RAG storage layer.
+"""Guides and their embedded chunks — the RAG storage layer.
+
+A GUIDE explains how to fix something: "what to do when checkout returns 502".
+Software teams usually call these runbooks.
 
 TWO TABLES, and the split is the whole design:
 
-  manuals        one row per uploaded PDF. Metadata, status, the file path.
-  manual_chunks  many rows per manual. A slice of text plus its VECTOR.
+  guides        one row per uploaded PDF. Metadata, status, the file path.
+  guide_chunks  many rows per guide. A slice of text plus its VECTOR.
 
-You retrieve CHUNKS, never whole documents. A 200-page manual is far too
-large to hand an LLM, and the answer to "why is bearing temperature high"
-lives in one paragraph. Splitting is what makes retrieval possible.
+You retrieve CHUNKS, never whole documents. A 200-page guide is far too
+large to hand an LLM, and the answer to "why is the queue not draining" lives
+in one paragraph. Splitting is what makes retrieval possible.
 """
 
 import enum
@@ -35,8 +38,8 @@ from app.db.base import Base, TimestampMixin
 _DIMENSIONS = get_settings().EMBEDDING_DIMENSIONS
 
 
-class ManualStatus(str, enum.Enum):
-    """Where an uploaded manual is in the ingestion pipeline.
+class GuideStatus(str, enum.Enum):
+    """Where an uploaded guide is in the ingestion pipeline.
 
     A STATE MACHINE for an ASYNCHRONOUS process. Upload returns immediately
     with PENDING; parsing and embedding happen in the background. Without a
@@ -52,8 +55,8 @@ class ManualStatus(str, enum.Enum):
 
 def _status_column() -> Enum:
     return Enum(
-        ManualStatus,
-        name="manual_status",
+        GuideStatus,
+        name="guide_status",
         native_enum=False,
         create_constraint=True,
         values_callable=lambda e: [m.value for m in e],
@@ -61,18 +64,18 @@ def _status_column() -> Enum:
     )
 
 
-class Manual(Base, TimestampMixin):
-    """An uploaded equipment manual."""
+class Guide(Base, TimestampMixin):
+    """An uploaded guide."""
 
-    __tablename__ = "manuals"
+    __tablename__ = "guides"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
-    # Scoped to an asset: "the manual for PUMP-014". RESTRICT for the same
-    # reason as inspections — deleting an asset must not silently destroy its
+    # Scoped to a service: "the guide for checkout-api". RESTRICT for the same
+    # reason as incidents — deleting a service must not silently destroy its
     # documentation.
-    asset_id: Mapped[int] = mapped_column(
-        ForeignKey("assets.id", ondelete="RESTRICT", name="fk_manuals_asset"),
+    service_id: Mapped[int] = mapped_column(
+        ForeignKey("services.id", ondelete="RESTRICT", name="fk_guides_service"),
         nullable=False,
     )
 
@@ -94,11 +97,11 @@ class Manual(Base, TimestampMixin):
     byte_size: Mapped[int] = mapped_column(Integer, nullable=False)
     page_count: Mapped[int | None] = mapped_column(Integer)
 
-    status: Mapped[ManualStatus] = mapped_column(
+    status: Mapped[GuideStatus] = mapped_column(
         _status_column(),
         nullable=False,
-        default=ManualStatus.PENDING,
-        server_default=ManualStatus.PENDING.value,
+        default=GuideStatus.PENDING,
+        server_default=GuideStatus.PENDING.value,
     )
 
     # Populated on FAILED. Stored so a user can be told "this PDF is scanned
@@ -108,68 +111,68 @@ class Manual(Base, TimestampMixin):
     error_message: Mapped[str | None] = mapped_column(Text)
 
     uploaded_by_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT", name="fk_manuals_uploader"),
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_guides_uploader"),
         nullable=False,
     )
 
-    chunks: Mapped[list["ManualChunk"]] = relationship(
+    chunks: Mapped[list["GuideChunk"]] = relationship(
         lazy="raise",
-        back_populates="manual",
-        # HERE the cascade is CORRECT, unlike inspections. A chunk is not
-        # independent data — it is derived from the manual and meaningless
-        # without it. Deleting a manual must take its chunks, or you leave
+        back_populates="guide",
+        # HERE the cascade is CORRECT, unlike incidents. A chunk is not
+        # independent data — it is derived from the guide and meaningless
+        # without it. Deleting a guide must take its chunks, or you leave
         # orphaned vectors polluting every future search.
         cascade="all, delete-orphan",
     )
 
     __table_args__ = (
-        Index(None, "asset_id"),
-        # One manual per asset per file. The hash means re-uploading an
+        Index(None, "service_id"),
+        # One guide per service per file. The hash means re-uploading an
         # identical PDF is caught before it is parsed and embedded twice —
         # embedding is the expensive step, so deduplicating in front of it
         # matters.
-        Index("uq_manuals_asset_content", "asset_id", "content_hash", unique=True),
+        Index("uq_guides_service_content", "service_id", "content_hash", unique=True),
     )
 
     def __repr__(self) -> str:
         return (
-            f"<Manual id={self.id} title={self.title!r} "
+            f"<Guide id={self.id} title={self.title!r} "
             f"status={self.status.value!r}>"
         )
 
 
-class ManualChunk(Base):
-    """One slice of a manual, with its embedding.
+class GuideChunk(Base):
+    """One slice of a guide, with its embedding.
 
     No TimestampMixin: chunks are derived data, written once by the pipeline
     and never edited. `updated_at` would never change.
     """
 
-    __tablename__ = "manual_chunks"
+    __tablename__ = "guide_chunks"
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
-    manual_id: Mapped[int] = mapped_column(
-        ForeignKey("manuals.id", ondelete="CASCADE", name="fk_manual_chunks_manual"),
+    guide_id: Mapped[int] = mapped_column(
+        ForeignKey("guides.id", ondelete="CASCADE", name="fk_guide_chunks_guide"),
         nullable=False,
     )
 
-    # Denormalised from manuals.asset_id ON PURPOSE.
+    # Denormalised from guides.service_id ON PURPOSE.
     #
-    # Every search filters by asset — "search PUMP-014's manuals" — and
-    # without this column that means joining to manuals on every query. A
+    # Every search filters by service — "search checkout-api's guides" — and
+    # without this column that means joining to guides on every query. A
     # vector search that also has to join is markedly slower, and this is the
     # hot path.
     #
     # The cost of denormalisation is the risk of divergence. Acceptable here
-    # because chunks are immutable: written once, never updated, and a manual
-    # never changes which asset it belongs to.
-    asset_id: Mapped[int] = mapped_column(
-        ForeignKey("assets.id", ondelete="RESTRICT", name="fk_manual_chunks_asset"),
+    # because chunks are immutable: written once, never updated, and a guide
+    # never changes which service it belongs to.
+    service_id: Mapped[int] = mapped_column(
+        ForeignKey("services.id", ondelete="RESTRICT", name="fk_guide_chunks_service"),
         nullable=False,
     )
 
-    # Position within the manual. Lets you show "page 42, section 3" and
+    # Position within the guide. Lets you show "page 42, section 3" and
     # fetch neighbouring chunks for context.
     chunk_index: Mapped[int] = mapped_column(Integer, nullable=False)
     page_number: Mapped[int | None] = mapped_column(Integer)
@@ -178,9 +181,9 @@ class ManualChunk(Base):
 
     # THE VECTOR. 384 floats describing what this text MEANS.
     #
-    # Two chunks about bearing lubrication land near each other in this space
+    # Two chunks about running out of memory land near each other in this space
     # even with no words in common, which is the entire point: keyword search
-    # finds "bearing", semantic search finds "the bushing was running hot".
+    # finds "memory", semantic search finds "the process was OOM-killed".
     #
     # The dimension is fixed in the column type. Postgres rejects a vector of
     # the wrong length, so a model change fails at write time instead of
@@ -193,18 +196,18 @@ class ManualChunk(Base):
         DateTime(timezone=True), server_default=text("now()"), nullable=False
     )
 
-    manual: Mapped[Manual] = relationship(lazy="raise", back_populates="chunks")
+    guide: Mapped[Guide] = relationship(lazy="raise", back_populates="chunks")
 
     __table_args__ = (
-        Index(None, "manual_id"),
+        Index(None, "guide_id"),
         # Filter index for the scoped search. Vector indexes cannot express
-        # "WHERE asset_id = 14", so Postgres uses this to narrow first.
-        Index(None, "asset_id"),
+        # "WHERE service_id = 14", so Postgres uses this to narrow first.
+        Index(None, "service_id"),
         # THE VECTOR INDEX — see the migration for why HNSW and not IVFFlat,
         # and for the crucial detail that an approximate index changes your
         # RESULTS, not just your speed.
         Index(
-            "ix_manual_chunks_embedding_hnsw",
+            "ix_guide_chunks_embedding_hnsw",
             "embedding",
             postgresql_using="hnsw",
             postgresql_with={"m": 16, "ef_construction": 64},
@@ -214,6 +217,6 @@ class ManualChunk(Base):
 
     def __repr__(self) -> str:
         return (
-            f"<ManualChunk id={self.id} manual_id={self.manual_id} "
+            f"<GuideChunk id={self.id} guide_id={self.guide_id} "
             f"idx={self.chunk_index}>"
         )

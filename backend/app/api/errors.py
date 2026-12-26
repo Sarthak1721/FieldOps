@@ -1,7 +1,7 @@
 """Translation layer: domain exceptions -> HTTP responses.
 
 This is the ONLY module that knows both vocabularies. Services speak in
-domain terms ("that asset does not exist"); this file decides that means 404.
+domain terms ("that service does not exist"); this file decides that means 404.
 
 Registering handlers centrally also guarantees a CONSISTENT error body across
 every endpoint. Nothing annoys an API consumer more than {"detail": ...} on

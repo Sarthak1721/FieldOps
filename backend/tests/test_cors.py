@@ -60,7 +60,7 @@ def test_authorization_header_is_permitted(client: TestClient) -> None:
     named in allow_headers is rejected at the preflight — so omitting it
     would let login work and break everything after it."""
     response = client.options(
-        "/api/v1/assets",
+        "/api/v1/services",
         headers={
             "Origin": ORIGIN,
             "Access-Control-Request-Method": "GET",
@@ -80,7 +80,7 @@ def test_every_method_the_api_uses_is_allowed(
     """DELETE is the one people forget, and it fails only on the delete
     button — long after everything else looks fine."""
     response = client.options(
-        "/api/v1/assets/1",
+        "/api/v1/services/1",
         headers={"Origin": ORIGIN, "Access-Control-Request-Method": method},
     )
 

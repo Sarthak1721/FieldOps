@@ -28,7 +28,7 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Uploaded manuals. They belong in a volume, not baked into the image — and
+# Uploaded guides. They belong in a volume, not baked into the image — and
 # there are currently eight orphaned ones on disk from Phases 6A/6B.
 storage/
 

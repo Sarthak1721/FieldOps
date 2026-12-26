@@ -2,8 +2,8 @@
 
 Chunking bugs are SILENT. Nothing crashes; retrieval just quietly gets worse,
 and you find out months later when someone says "the search never finds
-anything about lubrication". That makes exhaustive unit tests here worth more
-than they look.
+anything about backups". That makes exhaustive unit tests here worth more than
+they look.
 """
 
 import pytest
@@ -29,7 +29,7 @@ def test_column_layout_spacing_is_collapsed() -> None:
     Left alone they get embedded along with the text, so part of the vector
     ends up describing whitespace instead of meaning.
     """
-    assert normalise_whitespace("bearing      temperature") == "bearing temperature"
+    assert normalise_whitespace("connection      refused") == "connection refused"
 
 
 def test_form_feeds_become_paragraph_breaks() -> None:
@@ -170,8 +170,8 @@ def test_project_settings_do_not_produce_an_infinite_loop() -> None:
 
 
 def test_page_numbers_are_attached_to_every_chunk() -> None:
-    """CITATIONS. 'See page 42' versus 'somewhere in this manual' is the
-    difference between an answer a technician can verify and a research
+    """CITATIONS. 'See page 42' versus 'somewhere in this guide' is the
+    difference between an answer an engineer can verify and a research
     project."""
     chunks = split_pages(["first page", "second page"], chunk_size=100, overlap=10)
 
@@ -180,7 +180,7 @@ def test_page_numbers_are_attached_to_every_chunk() -> None:
 
 def test_page_indices_are_continuous_across_pages() -> None:
     """chunk_index is document-wide, not per page, so it can order the
-    whole manual."""
+    whole guide."""
     pages = ["word " * 100, "word " * 100]
 
     chunks = split_pages(pages, chunk_size=150, overlap=20)

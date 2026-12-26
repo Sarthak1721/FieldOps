@@ -1,84 +1,88 @@
-"""The Asset ORM model — a physical piece of industrial equipment.
+"""The Service ORM model — something that can break and has to be fixed.
 
-A pump, compressor, valve, motor or heat exchanger that field technicians
-inspect and maintain. This is the root entity of the whole domain: in Phase 5
-inspections hang off it, and in Phase 6 equipment manuals are indexed against it.
+A website, an API, a database, a queue. This is the root entity of the whole
+domain: incidents are opened against a service, and guides that explain how to
+fix it are attached to it.
+
+A WORD ABOUT THE WORD "SERVICE", because this codebase uses it twice. Here it
+means the thing being looked after, which is what every on-call tool calls it.
+The business-logic layer in app/services/ keeps its usual name too. To avoid a
+`ServiceService`, the business rules for THIS entity live in ServiceCatalog.
 """
 
 import enum
-from datetime import date, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import BigInteger, Date, DateTime, Enum, Index, String, Text, text
+from sqlalchemy import BigInteger, DateTime, Enum, Index, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base, TimestampMixin
 
 if TYPE_CHECKING:
     # Import ONLY for type checkers. At runtime this block does not execute,
-    # which is what breaks the import cycle: app.models.inspection imports
-    # this module, so importing it back here for real would deadlock.
-    # SQLAlchemy resolves the string "Inspection" from its registry instead.
-    from app.models.inspection import Inspection
+    # which is what breaks the import cycle: app.models.incident imports this
+    # module, so importing it back here for real would deadlock. SQLAlchemy
+    # resolves the string "Incident" from its registry instead.
+    from app.models.incident import Incident
 
 
-class AssetType(str, enum.Enum):
-    """What kind of equipment this is.
+class ServiceType(str, enum.Enum):
+    """What kind of thing this is.
 
     Inheriting from `str` as well as `enum.Enum` makes members behave like
-    strings: AssetType.PUMP == "pump" is True, and json.dumps works without a
+    strings: ServiceType.API == "api" is True, and json.dumps works without a
     custom encoder. Pydantic and FastAPI both rely on this.
     """
 
-    PUMP = "pump"
-    COMPRESSOR = "compressor"
-    VALVE = "valve"
-    MOTOR = "motor"
-    HEAT_EXCHANGER = "heat_exchanger"
-    TURBINE = "turbine"
+    WEBSITE = "website"
+    API = "api"
+    DATABASE = "database"
+    QUEUE = "queue"
+    CACHE = "cache"
+    SERVER = "server"
 
 
-class AssetStatus(str, enum.Enum):
-    """Where the asset is in its operational lifecycle."""
+class ServiceStatus(str, enum.Enum):
+    """Is it working, right now?"""
 
-    OPERATIONAL = "operational"
-    UNDER_MAINTENANCE = "under_maintenance"
-    DECOMMISSIONED = "decommissioned"
+    HEALTHY = "healthy"
+    DOWN = "down"
+    RETIRED = "retired"
 
 
 #: Which status changes the domain permits.
 #:
 #: A STATE MACHINE expressed as data rather than as a pile of if-statements.
-#: Written this way it is readable at a glance, testable without running the
-#: service, and a new state is one dictionary entry instead of an audit of
+#: Written this way it is readable at a glance, testable without running
+#: anything, and a new state is one dictionary entry instead of an audit of
 #: every branch in the codebase.
 #:
-#: DECOMMISSIONED is TERMINAL — its entry is deliberately empty. Equipment
-#: that has been removed from service does not come back; a replacement is a
-#: new asset with its own history. Encoding that here means the rule cannot be
-#: bypassed by a future endpoint that forgets about it.
+#: RETIRED is TERMINAL — its entry is deliberately empty. A service that was
+#: switched off does not come back; its replacement is a new service with its
+#: own history. Encoding that here means the rule cannot be bypassed by a
+#: future endpoint that forgets about it.
 #:
-#:     OPERATIONAL  ⇄  UNDER_MAINTENANCE
-#:          │                │
-#:          └──────┬─────────┘
-#:                 ▼
-#:          DECOMMISSIONED   (terminal)
-ALLOWED_STATUS_TRANSITIONS: dict[AssetStatus, frozenset[AssetStatus]] = {
-    AssetStatus.OPERATIONAL: frozenset(
-        {AssetStatus.UNDER_MAINTENANCE, AssetStatus.DECOMMISSIONED}
-    ),
-    AssetStatus.UNDER_MAINTENANCE: frozenset(
-        {AssetStatus.OPERATIONAL, AssetStatus.DECOMMISSIONED}
-    ),
-    AssetStatus.DECOMMISSIONED: frozenset(),
+#:     HEALTHY  ⇄  DOWN
+#:         │        │
+#:         └───┬────┘
+#:             ▼
+#:          RETIRED   (terminal)
+#:
+#: Most HEALTHY ⇄ DOWN moves are not made by a person at all. Opening and
+#: resolving critical incidents makes them; see IncidentService.
+ALLOWED_STATUS_TRANSITIONS: dict[ServiceStatus, frozenset[ServiceStatus]] = {
+    ServiceStatus.HEALTHY: frozenset({ServiceStatus.DOWN, ServiceStatus.RETIRED}),
+    ServiceStatus.DOWN: frozenset({ServiceStatus.HEALTHY, ServiceStatus.RETIRED}),
+    ServiceStatus.RETIRED: frozenset(),
 }
 
 
-class AssetCriticality(str, enum.Enum):
-    """Business impact if this asset fails.
+class ServiceCriticality(str, enum.Enum):
+    """How much it matters when this service is down.
 
-    Drives maintenance prioritisation: a CRITICAL pump failing stops the
-    plant; a LOW one is an inconvenience.
+    Decides what gets fixed first: a CRITICAL checkout failing stops the
+    company taking money; a LOW internal report can wait until morning.
     """
 
     LOW = "low"
@@ -107,12 +111,8 @@ def _enum_column(enum_class: type[enum.Enum], name: str) -> Enum:
     native_enum=False emits VARCHAR + a CHECK constraint instead. You lose a
     few bytes and gain the ability to change the allowed values in an
     ordinary, reversible, transactional migration. For a domain whose
-    vocabulary WILL grow — and asset types always grow — that trade is
+    vocabulary WILL grow — and service types always grow — that trade is
     correct.
-
-    values_callable is required and easy to miss: without it SQLAlchemy
-    stores the member NAME ("HEAT_EXCHANGER") rather than its VALUE
-    ("heat_exchanger"), so your database contents stop matching your API.
     """
     return Enum(
         enum_class,
@@ -126,92 +126,91 @@ def _enum_column(enum_class: type[enum.Enum], name: str) -> Enum:
         # checked at all. Constraints belong in the database, because the
         # database is the only thing every writer goes through.
         create_constraint=True,
-        # Without values_callable SQLAlchemy stores the member NAME
-        # ("HEAT_EXCHANGER") rather than its VALUE ("heat_exchanger"), so
-        # your database contents stop matching your API.
+        # Without values_callable SQLAlchemy stores the member NAME ("API")
+        # rather than its VALUE ("api"), so your database contents stop
+        # matching your API.
         values_callable=lambda e: [m.value for m in e],
         validate_strings=True,
     )
 
 
-class Asset(Base, TimestampMixin):
-    """A physical piece of equipment tracked by FieldOps.
+class Service(Base, TimestampMixin):
+    """Something FieldOps looks after.
 
     Inherits Base (ORM registration + metadata) and TimestampMixin
     (created_at / updated_at). Order matters: mixins first is also common,
     but keeping Base first matches SQLAlchemy's own documentation.
     """
 
-    __tablename__ = "assets"
+    __tablename__ = "services"
 
     # --- Identity -----------------------------------------------------------
     # SURROGATE primary key: a meaningless integer owned by the database.
     #
-    # The alternative is a NATURAL key — using `tag` ("PUMP-014") as the PK.
-    # Tempting, because it is already unique. Avoid it:
-    #   * natural keys change. A plant renumbers its equipment and now every
+    # The alternative is a NATURAL key — using `slug` ("checkout-api") as the
+    # PK. Tempting, because it is already unique. Avoid it:
+    #   * natural keys change. A team renames its service and now every
     #     foreign key in every table must be rewritten,
     #   * they are wider, so every index and every FK costs more,
     #   * a typo at creation time becomes a permanent, unfixable identity.
     # Surrogate keys are stable precisely BECAUSE they are meaningless.
     #
     # BigInteger, not Integer: a 32-bit key caps out at ~2.1 billion. That is
-    # plenty for assets, but the cost of choosing BigInteger now is 4 bytes,
+    # plenty for services, but the cost of choosing BigInteger now is 4 bytes,
     # and the cost of migrating a PK on a live table later is an outage.
     #
     # NOTE: this id is sequential and we expose it in URLs. Sequential public
-    # ids leak information — a competitor can read /assets/1 and /assets/9000
-    # and infer your scale. For an externally-facing API you would add a
-    # separate public UUID column. Deferred deliberately, not overlooked.
+    # ids leak information — a competitor can read /services/1 and
+    # /services/900 and infer your scale. For an externally-facing API you
+    # would add a separate public UUID column. Deferred deliberately, not
+    # overlooked.
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
 
-    # The human-facing identifier stencilled on the equipment itself.
+    # The short name engineers actually type: "checkout-api". It is also the
+    # name a monitoring tool would put in an alert, which is why it is unique
+    # and has a fixed format instead of being free text.
     #
-    # NOTE there is no `unique=True` here any more. Uniqueness is enforced by
-    # a PARTIAL unique index declared in __table_args__ below, scoped to rows
-    # that are not soft-deleted. See the comment there — this is the single
-    # most-missed consequence of adopting soft deletes.
-    tag: Mapped[str] = mapped_column(String(50), nullable=False)
+    # NOTE there is no `unique=True` here. Uniqueness is enforced by a PARTIAL
+    # unique index declared in __table_args__ below, scoped to rows that are
+    # not soft-deleted. See the comment there — this is the single most-missed
+    # consequence of adopting soft deletes.
+    slug: Mapped[str] = mapped_column(String(50), nullable=False)
 
     name: Mapped[str] = mapped_column(String(200), nullable=False)
 
     # --- Classification -----------------------------------------------------
-    asset_type: Mapped[AssetType] = mapped_column(
-        _enum_column(AssetType, "asset_type"), nullable=False
+    service_type: Mapped[ServiceType] = mapped_column(
+        _enum_column(ServiceType, "service_type"), nullable=False
     )
-    status: Mapped[AssetStatus] = mapped_column(
-        _enum_column(AssetStatus, "asset_status"),
+    status: Mapped[ServiceStatus] = mapped_column(
+        _enum_column(ServiceStatus, "service_status"),
         nullable=False,
-        default=AssetStatus.OPERATIONAL,
-        server_default=AssetStatus.OPERATIONAL.value,
+        default=ServiceStatus.HEALTHY,
+        server_default=ServiceStatus.HEALTHY.value,
     )
-    criticality: Mapped[AssetCriticality] = mapped_column(
-        _enum_column(AssetCriticality, "asset_criticality"),
+    criticality: Mapped[ServiceCriticality] = mapped_column(
+        _enum_column(ServiceCriticality, "service_criticality"),
         nullable=False,
-        default=AssetCriticality.MEDIUM,
-        server_default=AssetCriticality.MEDIUM.value,
+        default=ServiceCriticality.MEDIUM,
+        server_default=ServiceCriticality.MEDIUM.value,
     )
 
-    # --- Physical description -----------------------------------------------
-    # Nullable because this data is often unknown when an asset is first
-    # registered — a technician creates the record from a nameplate photo and
-    # fills in details later. Model your domain's REAL uncertainty; forcing a
-    # value teaches users to type "UNKNOWN", which is worse than NULL because
-    # you cannot query for it consistently.
-    manufacturer: Mapped[str | None] = mapped_column(String(120))
-    model_number: Mapped[str | None] = mapped_column(String(120))
-    serial_number: Mapped[str | None] = mapped_column(String(120))
+    # --- Who and where ------------------------------------------------------
+    # Who owns it: "Payments". REQUIRED, because the first question in any
+    # incident is "whose is this?", and a service nobody owns is one nobody
+    # fixes.
+    #
+    # Free text for now, deliberately NOT a foreign key to a teams table.
+    # Normalising this is correct eventually, but doing it before we know how
+    # teams are actually used would be guessing. Start denormalised, normalise
+    # when the requirement is real.
+    team: Mapped[str] = mapped_column(String(200), nullable=False)
 
-    # Free text for now: "Building 4 / Level 2 / Pump House".
-    # Deliberately NOT a foreign key to a Location table yet. Normalising
-    # this is correct eventually, but doing it before we know how locations
-    # are actually used would be guessing. Start denormalised, normalise when
-    # the requirement is real.
-    location: Mapped[str] = mapped_column(String(200), nullable=False)
-
-    # Date, not DateTime: nobody records the minute a pump was installed, and
-    # storing a fake midnight timestamp invites timezone bugs for no benefit.
-    installed_on: Mapped[date | None] = mapped_column(Date)
+    # Nullable because plenty of services have no address to open: a queue, a
+    # nightly job. Model your domain's REAL uncertainty; forcing a value
+    # teaches people to type "n/a", which is worse than NULL because you
+    # cannot query for it consistently.
+    url: Mapped[str | None] = mapped_column(String(500))
 
     # Text, not String(n): unbounded free-form notes. In Postgres there is no
     # performance difference between TEXT and VARCHAR — the length limit is a
@@ -228,10 +227,11 @@ class Asset(Base, TimestampMixin):
     # costs the same 8 bytes and you can always derive the boolean.
     #
     # WHY SOFT DELETE AT ALL:
-    #   * users delete things by accident, and "restore it" is a five-minute
+    #   * people delete things by accident, and "restore it" is a five-minute
     #     job instead of a backup restore,
-    #   * in Phase 5 inspections will reference assets. Hard-deleting an asset
-    #     would either orphan or cascade-destroy its entire history,
+    #   * incidents reference services. Hard-deleting a service would either
+    #     orphan or cascade-destroy its entire history, and "has this broken
+    #     before?" is worth more than the row it costs,
     #   * regulated industries frequently require records to be retained.
     #
     # WHAT IT COSTS — and this is the part people underestimate: EVERY query
@@ -243,25 +243,25 @@ class Asset(Base, TimestampMixin):
     )
 
     # --- Relationships ------------------------------------------------------
-    # The other side of Inspection.asset.
+    # The other side of Incident.service.
     #
-    # lazy="raise" for the same reason as there: touching asset.inspections
+    # lazy="raise" for the same reason as there: touching service.incidents
     # without having explicitly loaded it is an error, not a silent query.
-    # Loop over 50 assets touching .inspections and you would otherwise emit
+    # Loop over 50 services touching .incidents and you would otherwise emit
     # 51 queries and never notice until production.
     #
-    # The type is a STRING ("Inspection"), because app.models.inspection
-    # imports THIS module. A real import here would be circular; SQLAlchemy
-    # resolves the name later, once every model is registered.
+    # The type is a STRING ("Incident"), because app.models.incident imports
+    # THIS module. A real import here would be circular; SQLAlchemy resolves
+    # the name later, once every model is registered.
     #
-    # No cascade="all, delete-orphan": deleting an asset must NOT delete its
-    # inspection history. The database enforces that with ON DELETE RESTRICT,
+    # No cascade="all, delete-orphan": deleting a service must NOT delete its
+    # incident history. The database enforces that with ON DELETE RESTRICT,
     # and adding a cascade here would have the ORM cheerfully delete the
     # children first and defeat it.
-    inspections: Mapped[list["Inspection"]] = relationship(
+    incidents: Mapped[list["Incident"]] = relationship(
         lazy="raise",
-        back_populates="asset",
-        order_by="Inspection.performed_at.desc()",
+        back_populates="service",
+        order_by="Incident.opened_at.desc()",
     )
 
     @property
@@ -277,27 +277,22 @@ class Asset(Base, TimestampMixin):
     # An index makes reads fast and writes slower — it is a second data
     # structure the database must keep in sync on every INSERT and UPDATE.
     # Index what you FILTER, SORT or JOIN on. Never index "just in case".
-    #
-    # Note the `None` first argument: that hands naming to the convention in
-    # db/base.py rather than hardcoding a string. A hand-written name works
-    # today and drifts tomorrow — the convention cannot drift, because it is
-    # applied mechanically to every constraint in the project.
-    #
     __table_args__ = (
-        # ---- Tag uniqueness, scoped to LIVE rows only ----------------------
+        # ---- Slug uniqueness, scoped to LIVE rows only ---------------------
         #
         # THE SOFT-DELETE TRAP, and almost everyone hits it:
         #
-        # With a plain UNIQUE(tag), soft-deleting PUMP-014 leaves the row in
-        # the table. Creating a NEW PUMP-014 then fails with a duplicate-key
-        # error pointing at a row the user cannot see and believes they
-        # deleted. It looks like a database bug and is impossible to explain.
+        # With a plain UNIQUE(slug), soft-deleting checkout-api leaves the row
+        # in the table. Creating a NEW checkout-api then fails with a
+        # duplicate-key error pointing at a row the user cannot see and
+        # believes they deleted. It looks like a database bug and is
+        # impossible to explain.
         #
         # A PARTIAL unique index — one with a WHERE clause — fixes it. The
         # index only contains rows where deleted_at IS NULL, so deleted rows
         # simply are not in it and cannot collide.
         #
-        #   CREATE UNIQUE INDEX uq_assets_tag_active ON assets (tag)
+        #   CREATE UNIQUE INDEX uq_services_slug_active ON services (slug)
         #   WHERE deleted_at IS NULL;
         #
         # Partial indexes are a Postgres feature (MySQL has no equivalent),
@@ -309,8 +304,8 @@ class Asset(Base, TimestampMixin):
         # objects, so an unnamed one here would get an `ix_` prefix and
         # misrepresent what it does.
         Index(
-            "uq_assets_tag_active",
-            "tag",
+            "uq_services_slug_active",
+            "slug",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
@@ -323,16 +318,16 @@ class Asset(Base, TimestampMixin):
         # orders by criticality. Column ORDER matters: Postgres can use a
         # composite index for a query filtering on status alone (a leading
         # prefix), but not for one filtering on criticality alone.
-        # Resolves to: ix_assets_status_criticality
+        # Resolves to: ix_services_status_criticality
         Index(None, "status", "criticality"),
-        # Technicians browse by location constantly.
-        # Resolves to: ix_assets_location
-        Index(None, "location"),
-        # EVERY list query now filters on deleted_at. Indexing it partially —
-        # only the live rows — keeps the index tiny, because in a healthy
-        # system the overwhelming majority of rows are alive.
+        # "What does my team run?"
+        # Resolves to: ix_services_team
+        Index(None, "team"),
+        # EVERY list query filters on deleted_at. Indexing it partially — only
+        # the live rows — keeps the index tiny, because in a healthy system
+        # the overwhelming majority of rows are alive.
         Index(
-            "ix_assets_alive",
+            "ix_services_alive",
             "id",
             postgresql_where=text("deleted_at IS NULL"),
         ),
@@ -344,4 +339,7 @@ class Asset(Base, TimestampMixin):
         Appears in logs, debugger views and test failures. Keep it short and
         make sure it can never leak sensitive fields.
         """
-        return f"<Asset id={self.id} tag={self.tag!r} status={self.status.value!r}>"
+        return (
+            f"<Service id={self.id} slug={self.slug!r} "
+            f"status={self.status.value!r}>"
+        )

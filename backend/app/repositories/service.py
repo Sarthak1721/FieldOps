@@ -1,4 +1,4 @@
-"""Asset data access. The ONLY place asset SQL is allowed to live.
+"""Service data access. The ONLY place service SQL is allowed to live.
 
 Rules for this layer:
   * it knows about SQLAlchemy and nothing about HTTP,
@@ -18,12 +18,12 @@ from collections.abc import Sequence
 from sqlalchemy import Select, asc, desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.asset import Asset, AssetStatus, AssetType
-from app.schemas.sorting import AssetSortField, SortOrder
+from app.models.service import Service, ServiceStatus, ServiceType
+from app.schemas.sorting import ServiceSortField, SortOrder
 
 
-class AssetRepository:
-    """Query and persist Asset rows.
+class ServiceRepository:
+    """Query and persist Service rows.
 
     A class rather than loose functions so the session is supplied once, at
     construction, instead of threaded through every call. That also makes it
@@ -37,13 +37,13 @@ class AssetRepository:
     # Even if someone bypassed the enum, a missing key raises KeyError rather
     # than producing SQL.
     _SORT_COLUMNS = {
-        AssetSortField.TAG: Asset.tag,
-        AssetSortField.NAME: Asset.name,
-        AssetSortField.STATUS: Asset.status,
-        AssetSortField.CRITICALITY: Asset.criticality,
-        AssetSortField.INSTALLED_ON: Asset.installed_on,
-        AssetSortField.CREATED_AT: Asset.created_at,
-        AssetSortField.UPDATED_AT: Asset.updated_at,
+        ServiceSortField.SLUG: Service.slug,
+        ServiceSortField.NAME: Service.name,
+        ServiceSortField.STATUS: Service.status,
+        ServiceSortField.CRITICALITY: Service.criticality,
+        ServiceSortField.TEAM: Service.team,
+        ServiceSortField.CREATED_AT: Service.created_at,
+        ServiceSortField.UPDATED_AT: Service.updated_at,
     }
 
     def __init__(self, session: AsyncSession) -> None:
@@ -52,36 +52,57 @@ class AssetRepository:
     # --- Reads --------------------------------------------------------------
 
     async def get_by_id(
-        self, asset_id: int, *, include_deleted: bool = False
-    ) -> Asset | None:
-        """Fetch one asset by primary key, or None.
+        self, service_id: int, *, include_deleted: bool = False
+    ) -> Service | None:
+        """Fetch one service by primary key, or None.
 
         A select() rather than session.get(), because get() cannot express the
         deleted_at filter — it looks up by primary key alone. We lose the
         identity-map shortcut and gain correctness, which is the right trade.
         """
-        stmt = select(Asset).where(Asset.id == asset_id)
+        stmt = select(Service).where(Service.id == service_id)
         if not include_deleted:
-            stmt = stmt.where(Asset.deleted_at.is_(None))
+            stmt = stmt.where(Service.deleted_at.is_(None))
         result = await self._session.execute(stmt)
         return result.scalar_one_or_none()
 
-    async def get_by_tag(
-        self, tag: str, *, include_deleted: bool = False
-    ) -> Asset | None:
-        """Fetch one asset by its physical tag, or None.
+    async def get_for_update(self, service_id: int) -> Service | None:
+        """Fetch one service and LOCK its row until the transaction ends.
 
-        Excluding deleted rows by default is what makes tag REUSE work: after
-        soft-deleting PUMP-014, the uniqueness pre-check must not find it, or
-        creating a replacement would 409 against an invisible row.
+        For decisions that depend on more than this row: "may it be retired?"
+        and "is it healthy again?" both need its incidents too. Whoever holds
+        the lock can read those and act on them, knowing that nobody else is
+        halfway through the same decision. Everyone else waits here.
+
+        `populate_existing` is what makes the wait worth it. The service may
+        already be in this session, loaded before the lock was granted. Without
+        this SQLAlchemy would hand back that old copy, and the decision would
+        be made on exactly the stale value the lock was meant to rule out.
         """
-        stmt = select(Asset).where(Asset.tag == tag)
+        result = await self._session.execute(
+            select(Service)
+            .where(Service.id == service_id, Service.deleted_at.is_(None))
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
+    async def get_by_slug(
+        self, slug: str, *, include_deleted: bool = False
+    ) -> Service | None:
+        """Fetch one service by its short name, or None.
+
+        Excluding deleted rows by default is what makes slug REUSE work: after
+        soft-deleting checkout-api, the uniqueness pre-check must not find it,
+        or creating a replacement would 409 against an invisible row.
+        """
+        stmt = select(Service).where(Service.slug == slug)
         if not include_deleted:
-            stmt = stmt.where(Asset.deleted_at.is_(None))
+            stmt = stmt.where(Service.deleted_at.is_(None))
         result = await self._session.execute(stmt)
         # scalar_one_or_none() raises if MORE than one row comes back. That is
         # what we want: the partial unique index guarantees at most one LIVE
-        # row per tag, so two would mean the index is gone.
+        # row per slug, so two would mean the index is gone.
         return result.scalar_one_or_none()
 
     async def list(
@@ -89,18 +110,18 @@ class AssetRepository:
         *,
         limit: int,
         offset: int,
-        status: AssetStatus | None = None,
-        asset_type: AssetType | None = None,
+        status: ServiceStatus | None = None,
+        service_type: ServiceType | None = None,
         search: str | None = None,
-        sort_by: AssetSortField = AssetSortField.CREATED_AT,
+        sort_by: ServiceSortField = ServiceSortField.CREATED_AT,
         sort_order: SortOrder = SortOrder.DESC,
         include_deleted: bool = False,
-    ) -> Sequence[Asset]:
-        """Return one page of assets."""
+    ) -> Sequence[Service]:
+        """Return one page of services."""
         stmt = self._apply_filters(
-            select(Asset),
+            select(Service),
             status=status,
-            asset_type=asset_type,
+            service_type=service_type,
             search=search,
             include_deleted=include_deleted,
         )
@@ -112,16 +133,16 @@ class AssetRepository:
     async def count(
         self,
         *,
-        status: AssetStatus | None = None,
-        asset_type: AssetType | None = None,
+        status: ServiceStatus | None = None,
+        service_type: ServiceType | None = None,
         search: str | None = None,
         include_deleted: bool = False,
     ) -> int:
         """Count rows matching the same filters, ignoring paging."""
         stmt = self._apply_filters(
-            select(func.count()).select_from(Asset),
+            select(func.count()).select_from(Service),
             status=status,
-            asset_type=asset_type,
+            service_type=service_type,
             search=search,
             include_deleted=include_deleted,
         )
@@ -134,8 +155,8 @@ class AssetRepository:
     def _apply_filters(
         stmt: Select,
         *,
-        status: AssetStatus | None,
-        asset_type: AssetType | None,
+        status: ServiceStatus | None,
+        service_type: ServiceType | None,
         search: str | None,
         include_deleted: bool,
     ) -> Select:
@@ -148,11 +169,11 @@ class AssetRepository:
         if not include_deleted:
             # The one clause that must never be forgotten. Living here means
             # it cannot be.
-            stmt = stmt.where(Asset.deleted_at.is_(None))
+            stmt = stmt.where(Service.deleted_at.is_(None))
         if status is not None:
-            stmt = stmt.where(Asset.status == status)
-        if asset_type is not None:
-            stmt = stmt.where(Asset.asset_type == asset_type)
+            stmt = stmt.where(Service.status == status)
+        if service_type is not None:
+            stmt = stmt.where(Service.service_type == service_type)
         if search:
             # ilike = case-insensitive LIKE. The pattern is a BOUND PARAMETER,
             # so the user cannot inject SQL — contrast with ORDER BY, where
@@ -162,12 +183,12 @@ class AssetRepository:
             # used. Fine at this scale; Phase 6 replaces it with real
             # full-text search.
             pattern = f"%{search}%"
-            stmt = stmt.where(Asset.name.ilike(pattern) | Asset.tag.ilike(pattern))
+            stmt = stmt.where(Service.name.ilike(pattern) | Service.slug.ilike(pattern))
         return stmt
 
     @classmethod
     def _apply_sort(
-        cls, stmt: Select, sort_by: AssetSortField, sort_order: SortOrder
+        cls, stmt: Select, sort_by: ServiceSortField, sort_order: SortOrder
     ) -> Select:
         """Apply ORDER BY from an allowlisted column, plus a tiebreaker.
 
@@ -184,29 +205,29 @@ class AssetRepository:
         column = cls._SORT_COLUMNS[sort_by]
         direction = asc if sort_order is SortOrder.ASC else desc
 
-        return stmt.order_by(direction(column), Asset.id.desc())
+        return stmt.order_by(direction(column), Service.id.desc())
 
     # --- Writes -------------------------------------------------------------
 
-    def add(self, asset: Asset) -> Asset:
-        """Stage a new asset for insertion.
+    def add(self, service: Service) -> Service:
+        """Stage a new service for insertion.
 
         Deliberately NOT async and deliberately NOT committing. session.add()
         only records intent in memory — no SQL runs until flush or commit.
         Naming it `add` rather than `create` keeps that honest.
         """
-        self._session.add(asset)
-        return asset
+        self._session.add(service)
+        return service
 
     async def flush(self) -> None:
         """Send pending changes to the database WITHOUT committing.
 
         Needed when you want a server-generated id before the transaction
-        ends — for example to write an audit row referencing the new asset.
+        ends — for example to write an audit row referencing the new service.
         """
         await self._session.flush()
 
-    async def hard_delete(self, asset: Asset) -> None:
+    async def hard_delete(self, service: Service) -> None:
         """Physically remove the row. Still no commit.
 
         Named `hard_delete` rather than `delete` on purpose: the default for
@@ -214,4 +235,4 @@ class AssetRepository:
         destroys data would be a loaded gun. Make the destructive option say
         so at the call site.
         """
-        await self._session.delete(asset)
+        await self._session.delete(service)

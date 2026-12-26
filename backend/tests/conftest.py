@@ -213,7 +213,7 @@ async def db_session(test_database: None) -> AsyncIterator[AsyncSession]:
         await transaction.rollback()             everything vanishes
 
     `join_transaction_mode="create_savepoint"` is what makes this survive
-    application code that calls commit(). Our AssetService commits — it must,
+    application code that calls commit(). Our ServiceCatalog commits — it must,
     that is its job. Without this setting that commit would end the outer
     transaction and the data would persist into the next test. With it, each
     session.commit() releases a SAVEPOINT instead, leaving the outer
@@ -360,7 +360,7 @@ async def make_client_for_role(
     """Return the same client with an Authorization header for a fresh user.
 
     Setting the header on the CLIENT rather than passing it per request keeps
-    the asset tests readable — they are testing asset behaviour, not
+    the service tests readable — they are testing service behaviour, not
     repeating auth plumbing on every line.
     """
     user = await create_user_directly(
@@ -382,22 +382,22 @@ def auth_header(access_token: str) -> dict[str, str]:
 
 
 @pytest_asyncio.fixture
-async def technician_client(
+async def engineer_client(
     api_client: AsyncClient, db_session: AsyncSession
 ) -> AsyncClient:
-    """A client authenticated as a technician: may read assets, not write."""
+    """A client authenticated as an engineer: may read services, not write."""
     return await make_client_for_role(
-        api_client, db_session, UserRole.TECHNICIAN
+        api_client, db_session, UserRole.ENGINEER
     )
 
 
 @pytest_asyncio.fixture
-async def supervisor_client(
+async def lead_client(
     api_client: AsyncClient, db_session: AsyncSession
 ) -> AsyncClient:
-    """A client authenticated as a supervisor: full asset access."""
+    """A client authenticated as a lead: full service access."""
     return await make_client_for_role(
-        api_client, db_session, UserRole.SUPERVISOR
+        api_client, db_session, UserRole.LEAD
     )
 
 

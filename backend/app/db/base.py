@@ -15,7 +15,7 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 #
 # Why bother? Because if you don't name them, Postgres invents names, and
 # Alembic autogenerate then produces migrations full of unpredictable
-# identifiers like `ix_asset_name_a3f2b1`. Worse, DROPPING an unnamed
+# identifiers like `ix_service_name_a3f2b1`. Worse, DROPPING an unnamed
 # constraint in a later migration becomes guesswork.
 #
 # Setting this ONCE, before you have any tables, makes every constraint name
@@ -23,17 +23,17 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 # a live database is a genuinely miserable job. This is the single highest
 # value four lines of SQLAlchemy config there is.
 #
-#   ix_  index          -> ix_assets_status_criticality
-#   uq_  unique         -> uq_assets_tag
-#   ck_  check          -> ck_assets_asset_status
-#   fk_  foreign key    -> fk_inspections_asset_id_assets
-#   pk_  primary key    -> pk_assets
+#   ix_  index          -> ix_services_status_criticality
+#   uq_  unique         -> uq_services_tag
+#   ck_  check          -> ck_services_service_status
+#   fk_  foreign key    -> fk_incidents_service_id_services
+#   pk_  primary key    -> pk_services
 #
 # NOTE the %(column_0_N_name)s token, which is doing real work.
 #
 # The obvious template is %(column_0_label)s — and it is what most tutorials
 # use. But as the name says, it only sees column ZERO. A composite index on
-# (status, criticality) would be named `ix_assets_status`, silently dropping
+# (status, criticality) would be named `ix_services_status`, silently dropping
 # the second column from its own name. Two different composite indexes
 # starting with the same column would then COLLIDE.
 #
@@ -42,9 +42,9 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 # a name by hand. Verified:
 #
 #   given a composite index on (status, criticality):
-#     ix_%(column_0_label)s            -> ix_assets_status
+#     ix_%(column_0_label)s            -> ix_services_status
 #     ix_%(table_name)s_%(column_0_N_name)s
-#                                      -> ix_assets_status_criticality
+#                                      -> ix_services_status_criticality
 #
 # For single-column constraints both templates produce identical names, so
 # this is strictly better with no downside.

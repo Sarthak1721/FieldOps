@@ -1,4 +1,4 @@
-"""Manual ingestion and retrieval."""
+"""Guide ingestion and retrieval."""
 
 import hashlib
 import logging
@@ -15,10 +15,10 @@ from app.core.exceptions import (
     ConflictError,
     NotFoundError,
 )
-from app.models.manual import Manual, ManualChunk, ManualStatus
+from app.models.guide import Guide, GuideChunk, GuideStatus
 from app.models.user import User
-from app.repositories.asset import AssetRepository
-from app.repositories.manual import ManualRepository, SearchHit
+from app.repositories.guide import GuideRepository, SearchHit
+from app.repositories.service import ServiceRepository
 from app.services.chunking import split_pages
 from app.services.embedding import EmbeddingModel
 
@@ -27,23 +27,23 @@ logger = logging.getLogger(__name__)
 #: Every PDF begins with these five bytes. Checked instead of trusting the
 #: Content-Type header or the file extension, both of which are supplied by
 #: the client and therefore worthless as a security control. Renaming
-#: malware.exe to manual.pdf changes neither the bytes nor the danger.
+#: malware.exe to guide.pdf changes neither the bytes nor the danger.
 PDF_MAGIC = b"%PDF-"
 
 
-class ManualService:
-    """Upload, parse, embed, and search equipment manuals."""
+class GuideService:
+    """Upload, parse, embed, and search guides."""
 
     def __init__(
         self,
-        repository: ManualRepository,
-        asset_repository: AssetRepository,
+        repository: GuideRepository,
+        service_repository: ServiceRepository,
         embedding_model: EmbeddingModel,
         session: AsyncSession,
         settings: Settings,
     ) -> None:
         self._repository = repository
-        self._assets = asset_repository
+        self._services = service_repository
         self._embeddings = embedding_model
         self._session = session
         self._settings = settings
@@ -52,26 +52,26 @@ class ManualService:
 
     async def upload(
         self,
-        asset_id: int,
+        service_id: int,
         *,
         filename: str,
         content: bytes,
         title: str | None,
         uploaded_by: User,
-    ) -> Manual:
+    ) -> Guide:
         """Validate and store an uploaded PDF. Does NOT process it.
 
         Returns with status PENDING. Parsing and embedding happen separately,
-        because a 200-page manual takes tens of seconds to embed and no HTTP
+        because a 200-page guide takes tens of seconds to embed and no HTTP
         client should hold a connection open for that. The route returns 202
         ACCEPTED and the client polls.
 
         VALIDATION ORDER IS DELIBERATE — cheapest and most decisive checks
         first, so a hostile request is rejected before it costs us anything.
         """
-        asset = await self._assets.get_by_id(asset_id)
-        if asset is None:
-            raise NotFoundError("Asset", asset_id)
+        service = await self._services.get_by_id(service_id)
+        if service is None:
+            raise NotFoundError("Service", service_id)
 
         # 1. Size. Already enforced by the route while streaming, so this is
         #    defence in depth for any other caller (a CLI importer, a job).
@@ -92,16 +92,16 @@ class ManualService:
         #    same document uploaded twice is caught here rather than after we
         #    have parsed and embedded it a second time.
         content_hash = hashlib.sha256(content).hexdigest()
-        existing = await self._repository.get_by_hash(asset_id, content_hash)
+        existing = await self._repository.get_by_hash(service_id, content_hash)
         if existing is not None:
-            # A FAILED MANUAL IS A RETRY, NOT A DUPLICATE.
+            # A FAILED GUIDE IS A RETRY, NOT A DUPLICATE.
             #
             # Failure messages tell people to upload the file again. Doing
             # that used to land here and be refused as already attached, and
             # with no delete endpoint that PDF was stuck for good.
             if not await self._repository.claim_failed(existing.id):
                 raise ConflictError(
-                    f"This document is already attached to asset '{asset.tag}'.",
+                    f"This document is already attached to service '{service.slug}'.",
                     field="file",
                 )
             return await self._store_again(
@@ -118,50 +118,53 @@ class ManualService:
         stored_filename = f"{uuid.uuid4().hex}.pdf"
         self._write_file(stored_filename, content)
 
-        manual = Manual(
-            asset_id=asset_id,
+        guide = Guide(
+            service_id=service_id,
             title=title or Path(filename).stem[:300] or "Untitled",
             original_filename=filename[:255],
             stored_filename=stored_filename,
             content_hash=content_hash,
             byte_size=len(content),
-            status=ManualStatus.PENDING,
+            status=GuideStatus.PENDING,
             uploaded_by_id=uploaded_by.id,
         )
-        self._repository.add(manual)
+        self._repository.add(guide)
         await self._session.commit()
-        await self._session.refresh(manual)
+        await self._session.refresh(guide)
 
         logger.info(
-            "Stored manual id=%s asset=%s bytes=%s", manual.id, asset.tag, len(content)
+            "Stored guide id=%s service=%s bytes=%s",
+            guide.id,
+            service.slug,
+            len(content),
         )
-        return manual
+        return guide
 
     async def _store_again(
         self,
-        manual: Manual,
+        guide: Guide,
         *,
         filename: str,
         content: bytes,
         title: str | None,
         uploaded_by: User,
-    ) -> Manual:
-        """Reuse a failed manual's row for a second attempt.
+    ) -> Guide:
+        """Reuse a failed guide's row for a second attempt.
 
         The file is written again even though its hash matches: the stored
-        copy may be the thing that went missing. A FAILED manual has no chunks
+        copy may be the thing that went missing. A FAILED guide has no chunks
         to clear, because process() commits them together with READY.
         """
-        self._write_file(manual.stored_filename, content)
+        self._write_file(guide.stored_filename, content)
 
-        manual.title = title or manual.title
-        manual.original_filename = filename[:255]
-        manual.uploaded_by_id = uploaded_by.id
+        guide.title = title or guide.title
+        guide.original_filename = filename[:255]
+        guide.uploaded_by_id = uploaded_by.id
         await self._session.commit()
-        await self._session.refresh(manual)
+        await self._session.refresh(guide)
 
-        logger.info("Retrying failed manual id=%s", manual.id)
-        return manual
+        logger.info("Retrying failed guide id=%s", guide.id)
+        return guide
 
     def _write_file(self, stored_filename: str, content: bytes) -> None:
         destination = Path(self._settings.UPLOAD_DIR)
@@ -171,16 +174,16 @@ class ManualService:
     # --- Processing ---------------------------------------------------------
 
     async def claim_next(self) -> int | None:
-        """Take the oldest queued manual, or None if nothing is waiting.
+        """Take the oldest queued guide, or None if nothing is waiting.
 
         Committed straight away, so the uploader sees "Indexing" while the
         slow part runs and no transaction stays open behind it.
         """
-        manual_id = await self._repository.claim_next()
+        guide_id = await self._repository.claim_next()
         await self._session.commit()
-        return manual_id
+        return guide_id
 
-    async def process(self, manual_id: int) -> Manual:
+    async def process(self, guide_id: int) -> Guide:
         """Parse, chunk, embed and store. Runs in the worker, see app/worker.py.
 
         THE WHOLE FAILURE SURFACE IS CAUGHT AND RECORDED. A background job
@@ -189,15 +192,15 @@ class ManualService:
         can say "this PDF is scanned images with no text layer" — which is by
         far the most common real failure, and completely invisible otherwise.
         """
-        manual = await self._repository.get_by_id(manual_id)
-        if manual is None:
-            raise NotFoundError("Manual", manual_id)
+        guide = await self._repository.get_by_id(guide_id)
+        if guide is None:
+            raise NotFoundError("Guide", guide_id)
 
-        manual.status = ManualStatus.PROCESSING
+        guide.status = GuideStatus.PROCESSING
         await self._session.commit()
 
         try:
-            pages = self._extract_pages(manual)
+            pages = self._extract_pages(guide)
 
             chunks = split_pages(
                 pages,
@@ -221,9 +224,9 @@ class ManualService:
 
             self._repository.add_chunks(
                 [
-                    ManualChunk(
-                        manual_id=manual.id,
-                        asset_id=manual.asset_id,
+                    GuideChunk(
+                        guide_id=guide.id,
+                        service_id=guide.service_id,
                         chunk_index=chunk.index,
                         page_number=chunk.page_number,
                         content=chunk.content,
@@ -233,14 +236,14 @@ class ManualService:
                 ]
             )
 
-            manual.page_count = len(pages)
-            manual.status = ManualStatus.READY
-            manual.error_message = None
+            guide.page_count = len(pages)
+            guide.status = GuideStatus.READY
+            guide.error_message = None
             await self._session.commit()
 
             logger.info(
-                "Processed manual id=%s pages=%s chunks=%s",
-                manual.id,
+                "Processed guide id=%s pages=%s chunks=%s",
+                guide.id,
                 len(pages),
                 len(chunks),
             )
@@ -252,25 +255,25 @@ class ManualService:
             # state this handler exists to prevent.
             await self._session.rollback()
 
-            manual = await self._repository.get_by_id(manual_id)
-            if manual is not None:
-                manual.status = ManualStatus.FAILED
-                manual.error_message = str(exc)[:1000]
+            guide = await self._repository.get_by_id(guide_id)
+            if guide is not None:
+                guide.status = GuideStatus.FAILED
+                guide.error_message = str(exc)[:1000]
                 await self._session.commit()
 
-            logger.exception("Failed to process manual id=%s", manual_id)
+            logger.exception("Failed to process guide id=%s", guide_id)
             raise
 
-        return manual
+        return guide
 
-    def _extract_pages(self, manual: Manual) -> list[str]:
+    def _extract_pages(self, guide: Guide) -> list[str]:
         """Pull text out of the stored PDF, one string per page.
 
         Page by page rather than as one blob, so every chunk can carry a page
-        number. "See page 42" is the difference between an answer a technician
+        number. "See page 42" is the difference between an answer an engineer
         can verify and one they have to take on faith.
         """
-        path = Path(self._settings.UPLOAD_DIR) / manual.stored_filename
+        path = Path(self._settings.UPLOAD_DIR) / guide.stored_filename
         if not path.exists():
             raise BusinessRuleError("Stored file is missing.")
 
@@ -279,7 +282,7 @@ class ManualService:
             # `or ""` because extract_text() returns None for pages with no
             # text layer — an image-only page in an otherwise fine document.
             # Without it, one scanned page raises TypeError and loses the
-            # whole manual.
+            # whole guide.
             return [page.extract_text() or "" for page in reader.pages]
         except PdfReadError as exc:
             raise BusinessRuleError(f"Could not read the PDF: {exc}") from exc
@@ -290,11 +293,11 @@ class ManualService:
         self,
         query: str,
         *,
-        asset_id: int | None = None,
+        service_id: int | None = None,
         limit: int = 5,
         min_similarity: float = 0.6,
     ) -> list[SearchHit]:
-        """Semantic search over indexed manuals.
+        """Semantic search over indexed guides.
 
         The query goes through the SAME embedding model as the documents.
         That is not an implementation detail — vectors from different models
@@ -303,22 +306,22 @@ class ManualService:
         vector must be regenerated.
 
         `min_similarity` exists because a nearest-neighbour search ALWAYS
-        returns neighbours. Ask a pump manual about tax law and you get the
+        returns neighbours. Ask a database guide about tax law and you get the
         five least-irrelevant paragraphs, with no signal that they are
         useless. A floor turns that into an honest empty result — which
         matters enormously in Phase 6B, where these chunks become an LLM's
         entire evidence base. Feeding it irrelevant context is how you get a
         confident, well-cited, wrong answer.
         """
-        if asset_id is not None:
-            asset = await self._assets.get_by_id(asset_id)
-            if asset is None:
-                raise NotFoundError("Asset", asset_id)
+        if service_id is not None:
+            service = await self._services.get_by_id(service_id)
+            if service is None:
+                raise NotFoundError("Service", service_id)
 
         vector = await self._embeddings.aembed_query(query)
         return await self._repository.search(
             vector,
-            asset_id=asset_id,
+            service_id=service_id,
             limit=limit,
             min_similarity=min_similarity,
         )
@@ -339,14 +342,14 @@ class ManualService:
         """
         await self._session.commit()
 
-    async def get(self, manual_id: int) -> Manual:
-        manual = await self._repository.get_by_id(manual_id)
-        if manual is None:
-            raise NotFoundError("Manual", manual_id)
-        return manual
+    async def get(self, guide_id: int) -> Guide:
+        guide = await self._repository.get_by_id(guide_id)
+        if guide is None:
+            raise NotFoundError("Guide", guide_id)
+        return guide
 
-    async def list_for_asset(self, asset_id: int) -> list[Manual]:
-        asset = await self._assets.get_by_id(asset_id)
-        if asset is None:
-            raise NotFoundError("Asset", asset_id)
-        return list(await self._repository.list_for_asset(asset_id))
+    async def list_for_service(self, service_id: int) -> list[Guide]:
+        service = await self._services.get_by_id(service_id)
+        if service is None:
+            raise NotFoundError("Service", service_id)
+        return list(await self._repository.list_for_service(service_id))

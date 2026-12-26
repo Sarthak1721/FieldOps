@@ -165,7 +165,7 @@ class Settings(BaseSettings):
     # Where uploaded PDFs are stored. Local disk here; object storage (S3)
     # in Phase 8, because container filesystems are ephemeral and several
     # replicas cannot share one.
-    UPLOAD_DIR: str = "storage/manuals"
+    UPLOAD_DIR: str = "storage/guides"
 
     # === CORS ===============================================================
     # Which browser origins may call this API.
@@ -253,7 +253,7 @@ class Settings(BaseSettings):
 
     # How similar a passage must be before it counts as evidence. When nothing
     # reaches this, the LLM is never called and the user gets a refusal, so
-    # this one number is what separates "not in the manuals" from a guess.
+    # this one number is what separates "not in the guides" from a guess.
     #
     # A SERVER SETTING, NOT A REQUEST FIELD. POST /ask used to accept it from
     # the client, so anyone signed in could send 0 and switch the rule off.

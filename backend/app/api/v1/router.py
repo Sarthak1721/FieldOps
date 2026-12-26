@@ -9,27 +9,28 @@ from fastapi import APIRouter
 
 from app.api.v1.routes import (
     ask,
-    assets,
     auth,
+    guides,
     health,
+    incidents,
     info,
-    inspections,
-    manuals,
+    services,
 )
 
 api_router = APIRouter()
 
 # Order matters only when paths could overlap. Static paths like /health are
-# listed before resource routers so a future /assets/{id} catch-all can never
+# listed before resource routers so a future /services/{id} catch-all can never
 # shadow them.
 api_router.include_router(health.router)
 api_router.include_router(info.router)
 api_router.include_router(auth.router)
-api_router.include_router(assets.router)
-# Inspections declare their own full paths (/assets/{id}/inspections and
-# /inspections/{id}), so this router carries no prefix. Registered AFTER the
-# asset router purely for readability; Starlette matches on the full path, so
-# /assets/{asset_id}/inspections cannot be shadowed by /assets/{asset_id}.
-api_router.include_router(inspections.router)
-api_router.include_router(manuals.router)
+api_router.include_router(services.router)
+# Incidents declare their own full paths (/services/{id}/incidents and
+# /incidents/{id}), so this router carries no prefix. Registered AFTER the
+# services router purely for readability; Starlette matches on the full path,
+# so /services/{service_id}/incidents cannot be shadowed by
+# /services/{service_id}.
+api_router.include_router(incidents.router)
+api_router.include_router(guides.router)
 api_router.include_router(ask.router)

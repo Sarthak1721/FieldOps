@@ -1,4 +1,4 @@
-"""Manual and chunk data access — including the vector similarity search."""
+"""Guide and chunk data access — including the vector similarity search."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -6,8 +6,8 @@ from dataclasses import dataclass
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.models.asset import Asset
-from app.models.manual import Manual, ManualChunk, ManualStatus
+from app.models.guide import Guide, GuideChunk, GuideStatus
+from app.models.service import Service
 
 
 @dataclass(frozen=True)
@@ -21,48 +21,48 @@ class SearchHit:
     """
 
     chunk_id: int
-    manual_id: int
-    manual_title: str
+    guide_id: int
+    guide_title: str
     page_number: int | None
     content: str
     similarity: float
 
 
-class ManualRepository:
-    """Query and persist manuals and their chunks. Never commits."""
+class GuideRepository:
+    """Query and persist guides and their chunks. Never commits."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
 
-    # --- Manuals ------------------------------------------------------------
+    # --- Guides ------------------------------------------------------------
 
-    async def get_by_id(self, manual_id: int) -> Manual | None:
-        return await self._session.get(Manual, manual_id)
+    async def get_by_id(self, guide_id: int) -> Guide | None:
+        return await self._session.get(Guide, guide_id)
 
-    async def get_by_hash(self, asset_id: int, content_hash: str) -> Manual | None:
+    async def get_by_hash(self, service_id: int, content_hash: str) -> Guide | None:
         """Deduplication lookup, before we spend anything on processing."""
         result = await self._session.execute(
-            select(Manual).where(
-                Manual.asset_id == asset_id, Manual.content_hash == content_hash
+            select(Guide).where(
+                Guide.service_id == service_id, Guide.content_hash == content_hash
             )
         )
         return result.scalar_one_or_none()
 
-    async def list_for_asset(self, asset_id: int) -> Sequence[Manual]:
+    async def list_for_service(self, service_id: int) -> Sequence[Guide]:
         result = await self._session.execute(
-            select(Manual)
-            .where(Manual.asset_id == asset_id)
-            .order_by(Manual.created_at.desc(), Manual.id.desc())
+            select(Guide)
+            .where(Guide.service_id == service_id)
+            .order_by(Guide.created_at.desc(), Guide.id.desc())
         )
         return result.scalars().all()
 
-    def add(self, manual: Manual) -> Manual:
-        self._session.add(manual)
-        return manual
+    def add(self, guide: Guide) -> Guide:
+        self._session.add(guide)
+        return guide
 
     # --- Chunks -------------------------------------------------------------
 
-    def add_chunks(self, chunks: Sequence[ManualChunk]) -> None:
+    def add_chunks(self, chunks: Sequence[GuideChunk]) -> None:
         """Stage many chunks at once.
 
         add_all rather than a loop of add(): it is one bulk operation for the
@@ -70,50 +70,50 @@ class ManualRepository:
         """
         self._session.add_all(chunks)
 
-    async def count_chunks(self, manual_id: int) -> int:
+    async def count_chunks(self, guide_id: int) -> int:
         result = await self._session.execute(
             select(func.count())
-            .select_from(ManualChunk)
-            .where(ManualChunk.manual_id == manual_id)
+            .select_from(GuideChunk)
+            .where(GuideChunk.guide_id == guide_id)
         )
         return result.scalar_one()
 
     # --- The queue ----------------------------------------------------------
 
     async def claim_next(self) -> int | None:
-        """Move the oldest PENDING manual to PROCESSING. None if there is none.
+        """Move the oldest PENDING guide to PROCESSING. None if there is none.
 
-        One UPDATE, so a manual is never picked without also being marked.
+        One UPDATE, so a guide is never picked without also being marked.
 
-        Oldest by updated_at, not created_at. A manual that failed last week
+        Oldest by updated_at, not created_at. A guide that failed last week
         and was uploaded again just now joins the back of the queue instead of
         jumping ahead of everyone who was already waiting.
         """
         oldest = (
-            select(Manual.id)
-            .where(Manual.status == ManualStatus.PENDING)
-            .order_by(Manual.updated_at, Manual.id)
+            select(Guide.id)
+            .where(Guide.status == GuideStatus.PENDING)
+            .order_by(Guide.updated_at, Guide.id)
             .limit(1)
             .scalar_subquery()
         )
         result = await self._session.execute(
-            update(Manual)
-            .where(Manual.id == oldest)
-            .values(status=ManualStatus.PROCESSING)
-            .returning(Manual.id)
+            update(Guide)
+            .where(Guide.id == oldest)
+            .values(status=GuideStatus.PROCESSING)
+            .returning(Guide.id)
         )
         return result.scalar_one_or_none()
 
     # --- Recovery -----------------------------------------------------------
 
     async def fail_interrupted(self, message: str) -> int:
-        """Mark every manual stuck in PROCESSING as FAILED. Returns the count.
+        """Mark every guide stuck in PROCESSING as FAILED. Returns the count.
 
-        A manual reaches PROCESSING and stays there if the worker dies halfway
+        A guide reaches PROCESSING and stays there if the worker dies halfway
         — a crash, a `docker compose down`, a power cut. Nothing else would
         ever move it on: it sits there forever, the uploader assumes it
         worked, and every question it should have answered comes back "not in
-        the manuals" with no way to connect the two.
+        the guides" with no way to connect the two.
 
         A bulk UPDATE rather than fetch-then-loop. There is no per-row
         decision to make: the caller holds the worker lock, so nobody else is
@@ -129,24 +129,24 @@ class ManualRepository:
         click — see claim_failed below, which is what makes that true.
         """
         result = await self._session.execute(
-            update(Manual)
-            .where(Manual.status == ManualStatus.PROCESSING)
-            .values(status=ManualStatus.FAILED, error_message=message)
+            update(Guide)
+            .where(Guide.status == GuideStatus.PROCESSING)
+            .values(status=GuideStatus.FAILED, error_message=message)
         )
         return result.rowcount or 0
 
-    async def claim_failed(self, manual_id: int) -> bool:
-        """Move one FAILED manual back to PENDING. False if it was not failed.
+    async def claim_failed(self, guide_id: int) -> bool:
+        """Move one FAILED guide back to PENDING. False if it was not failed.
 
         ONE CONDITIONAL UPDATE, not a read followed by a write. Two people
         retrying the same file at once would both read "failed" and both queue
-        it, and the manual would end up with every chunk stored twice. Here
+        it, and the guide would end up with every chunk stored twice. Here
         the database lets exactly one of them through.
         """
         result = await self._session.execute(
-            update(Manual)
-            .where(Manual.id == manual_id, Manual.status == ManualStatus.FAILED)
-            .values(status=ManualStatus.PENDING, error_message=None)
+            update(Guide)
+            .where(Guide.id == guide_id, Guide.status == GuideStatus.FAILED)
+            .values(status=GuideStatus.PENDING, error_message=None)
         )
         return bool(result.rowcount)
 
@@ -156,7 +156,7 @@ class ManualRepository:
         self,
         embedding: list[float],
         *,
-        asset_id: int | None = None,
+        service_id: int | None = None,
         limit: int = 5,
         min_similarity: float = 0.0,
     ) -> list[SearchHit]:
@@ -176,46 +176,46 @@ class ManualRepository:
         development with 50 rows; catastrophic in production. Index operator
         class and query operator must agree.
 
-        The join to Manual is deliberate — the title is needed for a citation,
+        The join to Guide is deliberate — the title is needed for a citation,
         and one join beats fetching titles per hit afterwards, which would be
         a small N+1.
         """
-        distance = ManualChunk.embedding.cosine_distance(embedding)
+        distance = GuideChunk.embedding.cosine_distance(embedding)
 
         stmt = (
             select(
-                ManualChunk.id,
-                ManualChunk.manual_id,
-                Manual.title,
-                ManualChunk.page_number,
-                ManualChunk.content,
+                GuideChunk.id,
+                GuideChunk.guide_id,
+                Guide.title,
+                GuideChunk.page_number,
+                GuideChunk.content,
                 distance.label("distance"),
             )
-            .join(Manual, Manual.id == ManualChunk.manual_id)
+            .join(Guide, Guide.id == GuideChunk.guide_id)
             # THE SECOND JOIN EXISTS BECAUSE OF A REAL BUG.
             #
-            # Asset deletion is SOFT — the row survives with deleted_at set —
+            # Service deletion is SOFT — the row survives with deleted_at set —
             # and the foreign key here is ondelete="RESTRICT", so nothing ever
-            # removes a deleted asset's manuals. Without this predicate they
+            # removes a deleted service's guides. Without this predicate they
             # stayed indexed and searchable: /ask would ground an answer in
-            # documentation for equipment removed from the register, and cite
-            # a manual belonging to an asset the user can no longer open.
+            # documentation for something that no longer exists, and cite
+            # a guide belonging to a service the user can no longer open.
             #
             # It never showed up in use because reaching it needs two features
-            # exercised together — delete an asset, THEN ask a question — and
+            # exercised together — delete a service, THEN ask a question — and
             # nothing tested this query at all until now.
-            .join(Asset, Asset.id == ManualChunk.asset_id)
-            # Only search what finished processing. A manual mid-ingestion has
+            .join(Service, Service.id == GuideChunk.service_id)
+            # Only search what finished processing. A guide mid-ingestion has
             # some chunks written and some not; including it would return
             # partial results that silently change between requests.
-            .where(Manual.status == ManualStatus.READY)
-            .where(Asset.deleted_at.is_(None))
+            .where(Guide.status == GuideStatus.READY)
+            .where(Service.deleted_at.is_(None))
         )
 
-        if asset_id is not None:
+        if service_id is not None:
             # Filters on the DENORMALISED column, so no extra join is needed
             # to narrow before the vector comparison.
-            stmt = stmt.where(ManualChunk.asset_id == asset_id)
+            stmt = stmt.where(GuideChunk.service_id == service_id)
 
         # ORDER BY the distance expression, then LIMIT. This shape is what
         # lets the planner use the HNSW index — an approximate index can only
@@ -227,8 +227,8 @@ class ManualRepository:
         hits = [
             SearchHit(
                 chunk_id=row.id,
-                manual_id=row.manual_id,
-                manual_title=row.title,
+                guide_id=row.guide_id,
+                guide_title=row.title,
                 page_number=row.page_number,
                 content=row.content,
                 similarity=1.0 - float(row.distance),

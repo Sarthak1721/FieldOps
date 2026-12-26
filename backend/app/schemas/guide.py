@@ -1,14 +1,14 @@
-"""API schemas for manuals and retrieval."""
+"""API schemas for guides and retrieval."""
 
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.models.manual import ManualStatus
+from app.models.guide import GuideStatus
 
 
-class ManualRead(BaseModel):
-    """One uploaded manual and its ingestion state.
+class GuideRead(BaseModel):
+    """One uploaded guide and its ingestion state.
 
     `stored_filename` and `content_hash` are deliberately absent. They are
     internal: one is a filesystem path component, the other is a
@@ -19,12 +19,12 @@ class ManualRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: int
-    asset_id: int
+    service_id: int
     title: str
     original_filename: str
     byte_size: int
     page_count: int | None
-    status: ManualStatus
+    status: GuideStatus
     error_message: str | None
     created_at: datetime
 
@@ -40,8 +40,8 @@ class SearchResult(BaseModel):
     """
 
     chunk_id: int
-    manual_id: int
-    manual_title: str
+    guide_id: int
+    guide_title: str
     page_number: int | None
     content: str
     similarity: float = Field(
@@ -78,8 +78,8 @@ class SearchRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     query: str = Field(min_length=3, max_length=1000)
-    asset_id: int | None = Field(
-        default=None, ge=1, description="Restrict to one asset's manuals."
+    service_id: int | None = Field(
+        default=None, ge=1, description="Restrict to one service's guides."
     )
     limit: int = Field(default=5, ge=1, le=20)
     min_similarity: float = Field(
