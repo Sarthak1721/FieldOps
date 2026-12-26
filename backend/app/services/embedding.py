@@ -148,14 +148,17 @@ class EmbeddingModel:
     def embed_query(self, text: str) -> list[float]:
         """Embed a single search query.
 
-        A SEPARATE METHOD from embed_documents, even though this one simply
-        delegates. Several embedding models are ASYMMETRIC: they expect a
-        prefix like "query: " on searches and "passage: " on documents, and
-        using the wrong one measurably degrades results. Keeping the two
-        callers distinct means adding that later touches one method rather
-        than every call site.
+        NOT THE SAME AS EMBEDDING A DOCUMENT. A question does not look like its
+        answer, so many embedding models are ASYMMETRIC: they want to be told
+        that a text is a question. This one takes a short instruction in front
+        of it, see EMBEDDING_QUERY_PREFIX.
+
+        Easy to forget, because everything works without it and is only a
+        little worse. Searching by meaning alone, a right guide is among the
+        best three for 63 of the 85 questions in evaluation/ with it, and for
+        59 without.
         """
-        return self.embed_documents([text])[0]
+        return self.embed_documents([self._settings.EMBEDDING_QUERY_PREFIX + text])[0]
 
     async def aembed_query(self, text: str) -> list[float]:
         """Embed one query off the event loop.
@@ -165,8 +168,7 @@ class EmbeddingModel:
         on every search still adds up under load, and consistency is cheaper
         than remembering which of two methods is safe to call where.
         """
-        vectors = await self.aembed_documents([text])
-        return vectors[0]
+        return await asyncio.to_thread(self.embed_query, text)
 
 
 @lru_cache

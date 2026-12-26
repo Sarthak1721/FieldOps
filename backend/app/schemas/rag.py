@@ -8,10 +8,12 @@ class AskRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # As short as the title of an incident may be, because that is what the app
+    # fills in here when somebody comes from one.
     question: str = Field(
-        min_length=5,
+        min_length=3,
         max_length=1000,
-        description="A question about something the uploaded guides cover.",
+        description="A question, or just what is wrong.",
         examples=["Why would checkout return 502 after a deploy?"],
     )
     service_id: int | None = Field(
@@ -33,7 +35,7 @@ class Citation(BaseModel):
     """One source the answer actually cited.
 
     THE POINT OF THE WHOLE FEATURE. A generated answer with no traceable
-    source is an assertion; with a guide title and page number it is
+    source is an assertion; with a guide title and a page or section it is
     something an engineer can open and check. Before running a command
     against production, that difference is a safety property, not a nicety.
     """
@@ -42,8 +44,15 @@ class Citation(BaseModel):
     guide_id: int
     guide_title: str
     page_number: int | None
+    section: str | None
     excerpt: str = Field(description="The passage the answer drew on.")
-    similarity: float
+    similarity: float | None = Field(
+        description=(
+            "How close its meaning is to the question, 0 to 1. Null for a "
+            "passage that was not found by itself: it was read because "
+            "another part of the same guide matched."
+        )
+    )
 
 
 class AskResponse(BaseModel):
@@ -67,8 +76,8 @@ class AskResponse(BaseModel):
 
     retrieved_count: int = Field(
         description=(
-            "How many passages were retrieved, which may exceed the number "
-            "cited. Useful for spotting a model that ignored its context."
+            "How many passages the model was given, which may exceed the "
+            "number cited. Useful for spotting one that ignored its context."
         )
     )
 
@@ -96,8 +105,9 @@ class AskResponse(BaseModel):
                             "number": 1,
                             "guide_id": 3,
                             "guide_title": "Checkout runbook",
-                            "page_number": 2,
-                            "excerpt": "502 AFTER A DEPLOY. The load...",
+                            "page_number": None,
+                            "section": "Meaning",
+                            "excerpt": "The load balancer has no healthy...",
                             "similarity": 0.7266,
                         }
                     ],

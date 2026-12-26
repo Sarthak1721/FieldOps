@@ -1,4 +1,4 @@
-"""Tests for the guide repository — the vector search and the recovery.
+"""Tests for the guide repository — the two searches and the recovery.
 
 WHY THIS FILE EXISTS AT ALL, WHICH IS THE POINT OF IT
 
@@ -19,14 +19,18 @@ have to work out which. Hand-written orthogonal vectors make the expected
 ordering arithmetic rather than empirical.
 """
 
+import math
+import random
+from collections.abc import Sequence
+
 import pytest
-from sqlalchemy import func, update
+from sqlalchemy import func, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.guide import Guide, GuideChunk, GuideStatus
 from app.models.service import Service, ServiceCriticality, ServiceStatus, ServiceType
 from app.models.user import User, UserRole
-from app.repositories.guide import GuideRepository
+from app.repositories.guide import GuideRepository, SearchHit
 
 pytestmark = pytest.mark.integration
 
@@ -45,6 +49,21 @@ def vector(index: int) -> list[float]:
     return values
 
 
+def crowd(size: int, *, similarity: float) -> list[list[float]]:
+    """Vectors that are all this similar to vector(0), and otherwise random.
+
+    Not a neat pattern, because the index finds its way from one vector to the
+    next nearest. If they are all equally far apart, there is no way to find.
+    """
+    dice = random.Random(size)
+    vectors = []
+    for _ in range(size):
+        rest = [dice.gauss(0, 1) for _ in range(DIMENSIONS - 1)]
+        scale = math.sqrt((1 - similarity**2) / sum(value**2 for value in rest))
+        vectors.append([similarity, *(value * scale for value in rest)])
+    return vectors
+
+
 async def seed(
     session: AsyncSession,
     *,
@@ -52,8 +71,11 @@ async def seed(
     status: GuideStatus = GuideStatus.READY,
     deleted: bool = False,
     axis: int = 0,
+    chunks: Sequence[str] = ("Disk limits.",),
+    embeddings: Sequence[list[float]] | None = None,
 ) -> tuple[Service, Guide]:
-    """One service, one guide, one chunk — the smallest searchable unit."""
+    """One service and one guide with, unless told otherwise, one chunk."""
+    embeddings = embeddings or [vector(axis)] * len(chunks)
     user = User(
         email=f"{slug.lower()}@example.com",
         full_name="Test Uploader",
@@ -92,14 +114,19 @@ async def seed(
     session.add(guide)
     await session.flush()
 
-    session.add(
+    session.add_all(
         GuideChunk(
             guide_id=guide.id,
             service_id=service.id,
-            chunk_index=0,
+            chunk_index=index,
             page_number=1,
-            content=f"Disk limits for {slug}.",
-            embedding=vector(axis),
+            section="Mitigation",
+            content=content,
+            heading=guide.title,
+            embedding=embedding,
+        )
+        for index, (content, embedding) in enumerate(
+            zip(chunks, embeddings, strict=True)
         )
     )
     await session.flush()
@@ -120,19 +147,39 @@ async def seed(
     return service, guide
 
 
-# --- The search -------------------------------------------------------------
+async def every_way_in(
+    session: AsyncSession, guide: Guide
+) -> dict[str, list[SearchHit]]:
+    """All the queries that hand out a guide's text.
+
+    Together, because a rule that one of them forgets is not a rule. The guide
+    is asked for in a way that must find it if it may be found at all.
+    """
+    repository = GuideRepository(session)
+    return {
+        "by meaning": await repository.search_by_meaning(vector(0), limit=5),
+        "by words": await repository.search_by_words("disk", vector(0), limit=5),
+        "whole": await repository.whole_guides([guide.id], max_chars=5000),
+    }
 
 
-async def test_finds_a_chunk_by_its_own_vector(db_session: AsyncSession) -> None:
+# --- What may be found ------------------------------------------------------
+
+
+async def test_a_guide_can_be_found_in_every_way(db_session: AsyncSession) -> None:
     """The baseline. If this fails, nothing below means anything."""
-    await seed(db_session, slug="api-1", axis=0)
+    _, guide = await seed(db_session, slug="api-1")
 
-    hits = await GuideRepository(db_session).search(vector(0), limit=5)
+    found = await every_way_in(db_session, guide)
 
-    assert len(hits) == 1
-    assert hits[0].similarity == pytest.approx(1.0)
-    assert hits[0].guide_title == "api-1 Guide"
-    assert hits[0].page_number == 1
+    for way, hits in found.items():
+        assert [hit.content for hit in hits] == ["Disk limits."], way
+        assert hits[0].guide_title == "api-1 Guide", way
+        assert hits[0].page_number == 1, way
+        assert hits[0].section == "Mitigation", way
+    assert found["by meaning"][0].similarity == pytest.approx(1.0)
+    assert found["by words"][0].similarity == pytest.approx(1.0)
+    assert found["whole"][0].similarity is None, "nobody asked how similar it is"
 
 
 async def test_a_deleted_service_is_not_searchable(db_session: AsyncSession) -> None:
@@ -147,11 +194,11 @@ async def test_a_deleted_service_is_not_searchable(db_session: AsyncSession) -> 
     The control is the test above — the identical setup WITHOUT the delete
     returns a hit, so a failure here cannot be "the seed is broken".
     """
-    await seed(db_session, slug="api-2", axis=0, deleted=True)
+    _, guide = await seed(db_session, slug="api-2", deleted=True)
 
-    hits = await GuideRepository(db_session).search(vector(0), limit=5)
+    found = await every_way_in(db_session, guide)
 
-    assert hits == [], "a soft-deleted service's guide is still being retrieved"
+    assert found == {"by meaning": [], "by words": [], "whole": []}
 
 
 async def test_deleting_one_service_does_not_hide_another(
@@ -163,12 +210,13 @@ async def test_deleting_one_service_does_not_hide_another(
     above and be catastrophic. Asserting the survivor is what distinguishes
     'filtered correctly' from 'returns nothing'.
     """
-    await seed(db_session, slug="api-3", axis=0, deleted=True)
-    await seed(db_session, slug="api-4", axis=0)
+    await seed(db_session, slug="api-3", deleted=True)
+    _, survivor = await seed(db_session, slug="api-4")
 
-    hits = await GuideRepository(db_session).search(vector(0), limit=5)
+    found = await every_way_in(db_session, survivor)
 
-    assert [hit.guide_title for hit in hits] == ["api-4 Guide"]
+    for way, hits in found.items():
+        assert [hit.guide_title for hit in hits] == ["api-4 Guide"], way
 
 
 @pytest.mark.parametrize(
@@ -182,41 +230,187 @@ async def test_only_ready_guides_are_searchable(
     Including it returns partial results that change between requests — an
     answer that is right, then wrong, then right, with nothing in any log.
     """
-    await seed(db_session, slug="api-5", axis=0, status=status)
+    _, guide = await seed(db_session, slug="api-5", status=status)
 
-    hits = await GuideRepository(db_session).search(vector(0), limit=5)
+    found = await every_way_in(db_session, guide)
 
-    assert hits == []
+    assert found == {"by meaning": [], "by words": [], "whole": []}
 
 
 async def test_service_filter_narrows_to_one_service(db_session: AsyncSession) -> None:
     """Narrowing is not a performance nicety — a smaller corpus retrieves
     better passages, and better passages are what make the answer correct."""
-    _, _ = await seed(db_session, slug="api-6", axis=0)
-    wanted, _ = await seed(db_session, slug="api-7", axis=0)
+    await seed(db_session, slug="api-6")
+    wanted, _ = await seed(db_session, slug="api-7")
+    repository = GuideRepository(db_session)
 
-    hits = await GuideRepository(db_session).search(
+    by_meaning = await repository.search_by_meaning(
+        vector(0), service_id=wanted.id, limit=5
+    )
+    by_words = await repository.search_by_words(
+        "disk", vector(0), service_id=wanted.id, limit=5
+    )
+
+    assert [hit.guide_title for hit in by_meaning] == ["api-7 Guide"]
+    assert [hit.guide_title for hit in by_words] == ["api-7 Guide"]
+
+
+async def force_the_vector_index(session: AsyncSession) -> None:
+    """Make Postgres search the way it does once there are thousands of guides.
+
+    For a small table it does not bother with the index, and the two tests
+    below would pass without the code they are about.
+
+    Rebuilt first, because every test rolls back and leaves its rows behind in
+    the index. Both of these are undone with the rest of the transaction.
+    """
+    await session.execute(text("REINDEX INDEX ix_guide_chunks_embedding_hnsw"))
+    for other_plan in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
+        await session.execute(text(f"SET LOCAL {other_plan} = off"))
+
+
+async def test_other_services_cannot_crowd_out_the_one_that_was_asked_about(
+    db_session: AsyncSession,
+) -> None:
+    """REGRESSION TEST for a bug that only shows once there are many guides.
+
+    The vector index picks its 40 nearest chunks first, and the filter comes
+    second. When those 40 all belong to somebody else, a search in one service
+    came back empty, and /ask said that the guides did not cover it.
+    """
+    await seed(
+        db_session,
+        slug="api-8",
+        chunks=["Closer."] * 60,
+        embeddings=crowd(60, similarity=0.9),
+    )
+    wanted, _ = await seed(
+        db_session,
+        slug="api-9",
+        chunks=["Mine."] * 5,
+        embeddings=crowd(5, similarity=0.7),
+    )
+    await force_the_vector_index(db_session)
+
+    hits = await GuideRepository(db_session).search_by_meaning(
         vector(0), service_id=wanted.id, limit=5
     )
 
-    assert [hit.guide_title for hit in hits] == ["api-7 Guide"]
+    assert [hit.content for hit in hits] == ["Mine."] * 5
 
 
-async def test_similarity_floor_discards_weak_matches(
+async def test_a_deleted_service_cannot_crowd_out_the_others(
     db_session: AsyncSession,
 ) -> None:
-    """A nearest-neighbour search always returns neighbours, however
-    irrelevant. The floor is what turns 'no good answer' into an honest empty
-    result rather than a confident wrong one."""
-    await seed(db_session, slug="api-8", axis=7)
+    """The same bug from the other side. Its chunks are still in the index, and
+    as long as they were nearer, nothing else was found in any service."""
+    await seed(
+        db_session,
+        slug="gone",
+        chunks=["Gone."] * 60,
+        embeddings=crowd(60, similarity=0.9),
+        deleted=True,
+    )
+    await seed(
+        db_session,
+        slug="alive",
+        chunks=["Alive."] * 5,
+        embeddings=crowd(5, similarity=0.7),
+    )
+    await force_the_vector_index(db_session)
 
-    # Orthogonal to the stored vector, so similarity is 0.0.
-    repository = GuideRepository(db_session)
+    hits = await GuideRepository(db_session).search_by_meaning(vector(0), limit=5)
 
-    assert await repository.search(vector(0), min_similarity=0.6) == []
-    # And the control: the same query with no floor DOES return it, proving
-    # the empty result above came from the threshold and not from the setup.
-    assert len(await repository.search(vector(0), min_similarity=0.0)) == 1
+    assert [hit.content for hit in hits] == ["Alive."] * 5
+
+
+# --- The search by words ----------------------------------------------------
+
+
+async def test_a_chunk_with_more_of_the_words_ranks_higher(
+    db_session: AsyncSession,
+) -> None:
+    """And no word is required: neither chunk contains "why" or "today"."""
+    await seed(
+        db_session,
+        slug="api-10",
+        chunks=["The database restarts.", "The database runs out of connections."],
+    )
+
+    hits = await GuideRepository(db_session).search_by_words(
+        "why is the database out of connections today?", vector(0), limit=5
+    )
+
+    assert [hit.content for hit in hits] == [
+        "The database runs out of connections.",
+        "The database restarts.",
+    ]
+
+
+async def test_words_match_in_any_grammatical_form(db_session: AsyncSession) -> None:
+    await seed(db_session, slug="api-11", chunks=["Pods that keep crashing."])
+
+    hits = await GuideRepository(db_session).search_by_words(
+        "a pod crashed", vector(0), limit=5
+    )
+
+    assert len(hits) == 1
+
+
+async def test_the_name_of_a_guide_counts_for_more_than_its_text(
+    db_session: AsyncSession,
+) -> None:
+    """Guides mention each other. "See also the guide for etcd" must not beat
+    the guide for etcd."""
+    await seed(db_session, slug="redis", chunks=["See the etcd guide about etcd."])
+    await seed(db_session, slug="etcd", chunks=["Restart one member at a time."])
+
+    hits = await GuideRepository(db_session).search_by_words(
+        "etcd", vector(0), limit=5
+    )
+
+    assert [hit.guide_title for hit in hits] == ["etcd Guide", "redis Guide"]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "the and of",                          # nothing left after stop words
+        "??? !!!",                             # no words at all
+        "it's 100% \\ full & 'quoted' | (a:b*) <-> !c",
+        "\\'; DROP TABLE users; --",
+        "https://grafana.example.com/d/abc:xyz?a=1&b=2",   # one word, with a colon
+        "\u0915\u094d\u092f\u093e \u6545\u969c \U0001f525",
+    ],
+)
+async def test_a_question_is_never_a_syntax_error(
+    question: str, db_session: AsyncSession
+) -> None:
+    """The query is built from what somebody typed, and in Postgres' query
+    language & | ! ( ) : * and quotes all mean something."""
+    await seed(db_session, slug="api-12")
+
+    hits = await GuideRepository(db_session).search_by_words(
+        question, vector(0), limit=5
+    )
+
+    assert hits == []
+
+
+# --- Reading a whole guide --------------------------------------------------
+
+
+async def test_a_long_guide_is_not_read_whole(db_session: AsyncSession) -> None:
+    """All of a 200-page guide does not fit into a question. The limit is for
+    each guide by itself, not for all of them together."""
+    _, short = await seed(db_session, slug="api-13", chunks=["a" * 60, "b" * 40])
+    _, long = await seed(db_session, slug="api-14", chunks=["c" * 60, "d" * 41])
+
+    pieces = await GuideRepository(db_session).whole_guides(
+        [long.id, short.id], max_chars=100
+    )
+
+    assert [piece.content[0] for piece in pieces] == ["a", "b"]
 
 
 # --- Recovery ---------------------------------------------------------------
@@ -231,7 +425,7 @@ async def test_interrupted_guides_are_failed_with_a_message(
     assumes it worked, and every question it should answer comes back "not in
     the guides".
     """
-    _, guide = await seed(db_session, slug="api-9", status=GuideStatus.PROCESSING)
+    _, guide = await seed(db_session, slug="api-15", status=GuideStatus.PROCESSING)
     repository = GuideRepository(db_session)
 
     count = await repository.fail_interrupted("Interrupted by a restart.")

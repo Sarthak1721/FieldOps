@@ -3,7 +3,7 @@
  */
 
 import { api, request } from '../../lib/apiClient'
-import { MAX_UPLOAD_BYTES, type Guide } from './types'
+import { MAX_UPLOAD_BYTES, UPLOAD_EXTENSIONS, type Guide } from './types'
 
 /**
  * Reject a file before spending twenty megabytes of someone's upstream on it.
@@ -21,8 +21,8 @@ import { MAX_UPLOAD_BYTES, type Guide } from './types'
 export function validateUploadFile(file: File): string | null {
   const name = file.name.toLowerCase()
 
-  if (!name.endsWith('.pdf')) {
-    return 'Only PDF files can be uploaded.'
+  if (!UPLOAD_EXTENSIONS.some((extension) => name.endsWith(extension))) {
+    return 'Only PDF and Markdown (.md) files can be uploaded.'
   }
 
   if (file.size === 0) {
@@ -69,7 +69,7 @@ export function formatBytes(bytes: number): string {
 }
 
 /**
- * Upload a PDF. Returns 202 — accepted, not finished.
+ * Upload a guide. Returns 202 — accepted, not finished.
  *
  * NOTE WHAT IS *NOT* HERE: a Content-Type header. FormData sets its own
  * multipart type WITH a boundary parameter, and setting it manually omits the

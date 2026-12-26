@@ -14,7 +14,7 @@
 # drift out of date the week after they are written.
 #
 # TARGET: A SINGLE NODE. That choice is load-bearing for two deferred items.
-# Named volumes let the API and the worker share the uploaded PDFs, and one
+# Named volumes let the API and the worker share the uploaded files, and one
 # API process makes the in-memory rate limiters correct rather than
 # approximate. Move to multiple replicas and both become bugs — object
 # storage and Redis stop being "later" and start being "before you deploy".
@@ -34,7 +34,14 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-fieldops}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-fieldops_dev_password}
       POSTGRES_DB: ${POSTGRES_DB:-fieldops}
-      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
+      # Sorting is byte by byte, so it is the same on every machine. What counts
+      # as a letter must NOT be left to plain C: that takes everything beyond
+      # ASCII for one, so “Restart” in curly quotes becomes a word that a search
+      # for "restart" does not find.
+      #
+      # Only read when the volume is created. A database from before works as it
+      # always did, and keeps missing such words.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C --lc-ctype=en_US.utf8"
 
     ports:
       # HOST:CONTAINER — 5433 on the host, not 5432. A natively installed
@@ -84,7 +91,7 @@ services:
 
     volumes:
       # Uploaded guides survive a rebuild. Without this every
-      # `docker compose up --build` silently discards every PDF while leaving
+      # `docker compose up --build` silently discards every file while leaving
       # the guide ROWS in the database — so the API reports "ready" for
       # documents that no longer exist, and every answer grounded in them
       # quietly stops working.
@@ -135,7 +142,7 @@ services:
       POSTGRES_PORT: 5432
 
     volumes:
-      # THE SAME VOLUME AS THE API, which writes the PDFs this reads. With a
+      # THE SAME VOLUME AS THE API, which writes the files this reads. With a
       # volume of its own every guide would fail with "Stored file is
       # missing", and nothing in the API would look wrong.
       - fieldops_guides:/app/storage

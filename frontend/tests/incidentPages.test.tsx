@@ -128,13 +128,23 @@ describe('an incident', () => {
 
     await userEvent.click(await screen.findByRole('link', { name: /Ask the guides/ }))
 
-    expect(await screen.findByLabelText('Question')).toHaveValue(
-      'Checkout returns 502 for every order: what should I do?',
-    )
+    expect(await screen.findByLabelText('Question')).toHaveValue(OUTAGE.title)
     await waitFor(() => expect(screen.getByLabelText('Which service?')).toHaveValue('1'))
     // A question costs money and counts towards a daily limit. Following a
     // link must do neither.
     expect(calls.filter((call) => call.method === 'POST')).toEqual([])
+  })
+
+  it('can be asked about even if it has the shortest title there is', async () => {
+    renderApp('/incidents/7', {
+      'GET /incidents/7': () => [200, { ...OUTAGE, title: 'OOM' }],
+      'GET /services': () => [200, page([listed])],
+    })
+
+    await userEvent.click(await screen.findByRole('link', { name: /Ask the guides/ }))
+
+    expect(await screen.findByLabelText('Question')).toHaveValue('OOM')
+    expect(screen.getByRole('button', { name: 'Ask' })).toBeEnabled()
   })
 
   it('cannot be resolved without saying what fixed it', async () => {

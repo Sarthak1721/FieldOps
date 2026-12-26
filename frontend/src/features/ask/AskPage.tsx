@@ -12,12 +12,18 @@
  * It also must not look like a FAILURE. Nothing went wrong. "The guides do
  * not cover this" is a correct, useful answer, and an engineer needs to be
  * able to act on it — by uploading the right guide, or by asking someone.
+ *
+ * THE THIRD POSSIBILITY is that there is no AI to ask. Then the page shows the
+ * parts of the guides that fit the question, and says that this is what it is
+ * doing. See `useAsk`.
  */
 
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { describeError, Spinner } from '../../components/Feedback'
+import { GuideText } from '../guides/GuideText'
+import type { SearchResult } from '../guides/types'
 import { useServices } from '../services/queries'
 import { useAsk } from './queries'
 import { splitAnswer } from './answerSegments'
@@ -25,7 +31,6 @@ import {
   MAX_QUESTION_LENGTH,
   MIN_QUESTION_LENGTH,
   type AskResponse,
-  type Citation,
 } from './types'
 
 export default function AskPage() {
@@ -68,8 +73,8 @@ export default function AskPage() {
         Ask the guides
       </h1>
       <p className="mt-1 text-sm text-slate-500">
-        Every answer comes from your team&rsquo;s guides and says which page. If they do
-        not cover it, you are told so.
+        Every answer comes from your team&rsquo;s guides and shows you where. If they do not
+        cover it, you are told so.
       </p>
 
       <form onSubmit={handleSubmit} className="mt-6">
@@ -144,7 +149,12 @@ export default function AskPage() {
 
       {ask.isPending && <Spinner label="Searching the guides" />}
 
-      {ask.data && !ask.isPending && <Answer response={ask.data} />}
+      {ask.data?.kind === 'answer' && !ask.isPending && (
+        <Answer response={ask.data.response} />
+      )}
+      {ask.data?.kind === 'guides' && !ask.isPending && (
+        <GuidesOnly reason={ask.data.reason} results={ask.data.results} />
+      )}
     </div>
   )
 }
@@ -162,7 +172,7 @@ function Answer({ response }: { response: AskResponse }) {
             ? 'Nothing in the guides was close enough to this question. Try another service, or ask a lead to upload the guide that covers it.'
             : `${response.retrieved_count} passage${
                 response.retrieved_count === 1 ? ' was' : 's were'
-              } retrieved, but none could be cited in an answer.`}
+              } read, but none could be cited in an answer.`}
         </p>
       </div>
     )
@@ -202,14 +212,23 @@ function Answer({ response }: { response: AskResponse }) {
           // Worth surfacing: a large gap means the model ignored most of what
           // it was given, which is a signal about the question or the corpus.
           <span className="ml-2 font-normal text-slate-500">
-            {response.citations.length} cited of {response.retrieved_count} retrieved
+            {response.citations.length} of the {response.retrieved_count} passages that
+            were read
           </span>
         )}
       </h2>
 
       <ol className="mt-2 space-y-3">
         {response.citations.map((citation) => (
-          <CitationCard key={citation.number} citation={citation} />
+          <Passage
+            key={citation.number}
+            number={citation.number}
+            title={citation.guide_title}
+            page={citation.page_number}
+            section={citation.section}
+            text={citation.excerpt}
+            similarity={citation.similarity}
+          />
         ))}
       </ol>
 
@@ -224,30 +243,80 @@ function Answer({ response }: { response: AskResponse }) {
   )
 }
 
-function CitationCard({ citation }: { citation: Citation }) {
+/** No AI, but the guides are still there. */
+function GuidesOnly({ reason, results }: { reason: string; results: SearchResult[] }) {
+  return (
+    <div className="mt-6">
+      <div
+        role="status"
+        className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+      >
+        <p className="font-semibold">No answer, but you can read the guides</p>
+        <p className="mt-1">{reason}</p>
+      </div>
+
+      <h2 className="mt-6 text-sm font-semibold text-slate-900">
+        {results.length === 0
+          ? 'Nothing in the guides is close to this question'
+          : 'What fits your question best'}
+      </h2>
+      <ol className="mt-2 space-y-3">
+        {results.map((result) => (
+          <Passage
+            key={result.chunk_id}
+            title={result.guide_title}
+            page={result.page_number}
+            section={result.section}
+            text={result.content}
+            similarity={result.similarity}
+          />
+        ))}
+      </ol>
+    </div>
+  )
+}
+
+/** A piece of a guide, with where it comes from. Numbered if an answer cites it. */
+function Passage({
+  number,
+  title,
+  page,
+  section,
+  text,
+  similarity,
+}: {
+  number?: number
+  title: string
+  page: number | null
+  section: string | null
+  text: string
+  similarity: number | null
+}) {
   return (
     <li
-      id={`citation-${citation.number}`}
+      id={number === undefined ? undefined : `citation-${number}`}
       className="rounded-lg border border-slate-200 bg-white p-3 target:ring-2 target:ring-slate-400"
     >
-      <div className="flex flex-wrap items-center gap-2 text-sm">
-        <span className="rounded bg-slate-900 px-1.5 py-0.5 text-xs font-medium text-white">
-          {citation.number}
-        </span>
-        <span className="font-medium text-slate-800">{citation.guide_title}</span>
-        {/* THE PAGE NUMBER IS THE FEATURE. "See page 42" is something an
-            engineer can check before running a command; "somewhere in this
-            guide" is a research project in the middle of an outage. */}
-        {citation.page_number !== null && (
-          <span className="text-slate-500">page {citation.page_number}</span>
+      <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+        {number !== undefined && (
+          <span className="rounded bg-slate-900 px-1.5 py-0.5 text-xs font-medium text-white">
+            {number}
+          </span>
         )}
-        <span className="ml-auto text-xs text-slate-500">
-          {(citation.similarity * 100).toFixed(0)}% match
-        </span>
+        <span className="min-w-0 break-words font-medium text-slate-800">{title}</span>
+        {/* WHERE IT IS WRITTEN IS THE FEATURE. "See page 42" is something an
+            engineer can check before running a command; "somewhere in this
+            guide" is a research project in the middle of an outage. A PDF has
+            pages, a Markdown guide has sections. */}
+        {page !== null && <span className="text-slate-500">page {page}</span>}
+        {section !== null && <span className="text-slate-500">{section}</span>}
+        {similarity !== null && (
+          <span className="ml-auto text-xs text-slate-500">
+            {(similarity * 100).toFixed(0)}% match
+          </span>
+        )}
       </div>
-      <p className="mt-2 whitespace-pre-wrap text-xs leading-relaxed text-slate-600">
-        {citation.excerpt}
-      </p>
+      <GuideText text={text} />
     </li>
   )
 }

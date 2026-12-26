@@ -1,4 +1,4 @@
-"""Guide upload and semantic search."""
+"""Guide upload and search."""
 
 from typing import Annotated
 
@@ -41,13 +41,13 @@ GuideIdPath = Annotated[int, Path(ge=1)]
     # seconds. 202 means precisely "accepted for processing, not finished",
     # and the status field tells the client when to stop polling.
     status_code=status.HTTP_202_ACCEPTED,
-    summary="Upload a guide (PDF)",
+    summary="Upload a guide (PDF or Markdown)",
     responses={
         403: {"description": "Requires lead or admin."},
         404: {"description": "No such service."},
         409: {"description": "This document is already attached."},
         413: {"description": "File too large."},
-        422: {"description": "Not a PDF, or empty."},
+        422: {"description": "Not a PDF or Markdown, or empty."},
     },
 )
 async def upload_guide(
@@ -55,10 +55,10 @@ async def upload_guide(
     guides: GuideServiceDep,
     settings: SettingsDep,
     uploader: CurrentLead,
-    file: Annotated[UploadFile, File(description="The PDF.")],
+    file: Annotated[UploadFile, File(description="A PDF or a .md file.")],
     title: Annotated[str | None, Form(max_length=300)] = None,
 ) -> GuideRead:
-    """Accept a PDF and queue it for indexing.
+    """Accept a guide and queue it for indexing.
 
     LEADS AND ADMINS ONLY. Guides are the evidence base every future
     answer is grounded in — anyone who can upload one can influence what the
@@ -135,7 +135,7 @@ async def get_guide(
     "/guides/search",
     response_model=SearchResponse,
     status_code=status.HTTP_200_OK,
-    summary="Semantic search over indexed guides",
+    summary="Search the indexed guides",
     responses={404: {"description": "No such service."}},
 )
 async def search_guides(
@@ -143,18 +143,18 @@ async def search_guides(
     guides: GuideServiceDep,
     _user: AnyAuthenticatedUser,
 ) -> SearchResponse:
-    """Find passages by MEANING rather than by keyword.
+    """Find passages by MEANING and by WORDS at the same time.
 
-    "the pod keeps restarting" retrieves a paragraph about containers in a
-    crash loop even though the two share almost no words — that is what the
-    embedding buys you over `LIKE '%restarting%'`.
+    "the pod keeps restarting" finds a paragraph about containers in a crash
+    loop, although the two share almost no words. And an error message copied
+    from a log finds the one guide that mentions it.
 
     Any authenticated user may search: reading documentation is the core
     thing an engineer needs the system for.
 
     A POST despite being a read, because the query can be long, can need
-    escaping, and — once Phase 6B feeds it to an LLM — should not be sitting
-    in every proxy access log between here and the client.
+    escaping, and should not be sitting in every proxy access log between here
+    and the client.
     """
     hits = await guides.search(
         payload.query,
@@ -171,6 +171,7 @@ async def search_guides(
                 guide_id=hit.guide_id,
                 guide_title=hit.guide_title,
                 page_number=hit.page_number,
+                section=hit.section,
                 content=hit.content,
                 similarity=round(hit.similarity, 4),
             )

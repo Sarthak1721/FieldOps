@@ -137,6 +137,14 @@ class Settings(BaseSettings):
     # retrieval — they are the norm.
     EMBEDDING_MODEL: str = "BAAI/bge-small-en-v1.5"
 
+    # Goes in front of every question, and never in front of a guide. The
+    # authors of this model suggest it for searching with a short text among
+    # longer ones. IT BELONGS TO THE MODEL: another one needs another
+    # instruction, or none at all.
+    EMBEDDING_QUERY_PREFIX: str = (
+        "Represent this sentence for searching relevant passages: "
+    )
+
     # MUST match the model. The database column is vector(384) and Postgres
     # rejects a mismatched insert, so getting this wrong fails loudly at
     # write time rather than silently degrading search quality.
@@ -147,14 +155,16 @@ class Settings(BaseSettings):
     # is meaningless rather than merely inaccurate.
     EMBEDDING_DIMENSIONS: int = 384
 
-    # Target chunk size in CHARACTERS, not tokens. Roughly 4 chars per token,
+    # Longest chunk in CHARACTERS, not tokens. Roughly 4 chars per token,
     # so ~1000 chars is ~250 tokens — comfortably inside the model's window
-    # and small enough that a retrieved chunk is mostly signal.
+    # and small enough that a retrieved chunk is mostly signal. A Markdown
+    # guide is cut at its headings, so most of its chunks are far shorter.
     CHUNK_SIZE: int = 1000
 
-    # Overlap between consecutive chunks. Without it, a sentence split across
-    # a boundary is unfindable: neither half contains the whole idea, so
+    # Overlap between consecutive chunks of a PDF. Without it, a sentence split
+    # across a boundary is unfindable: neither half contains the whole idea, so
     # neither embeds close to a question about it. 15-20% is the usual range.
+    # Markdown needs none: it is cut where the writer ended a thought.
     CHUNK_OVERLAP: int = 150
 
     # Hard ceiling on uploads, in bytes. An unbounded file upload is a
@@ -162,7 +172,7 @@ class Settings(BaseSettings):
     # to receive, parse and embed.
     MAX_UPLOAD_BYTES: int = 20 * 1024 * 1024   # 20 MB
 
-    # Where uploaded PDFs are stored. Local disk here; object storage (S3)
+    # Where uploaded guides are stored. Local disk here; object storage (S3)
     # in Phase 8, because container filesystems are ephemeral and several
     # replicas cannot share one.
     UPLOAD_DIR: str = "storage/guides"
@@ -240,26 +250,43 @@ class Settings(BaseSettings):
     LLM_TEMPERATURE: float | None = None
 
     # Seconds. An LLM call is the slowest thing this application does, and
-    # without a timeout a hung provider holds a request — and a database
-    # connection from the pool — indefinitely.
+    # without a timeout a provider that hangs keeps whoever asked waiting
+    # forever.
     LLM_TIMEOUT_SECONDS: float = 30.0
 
-    # How many retrieved chunks go into the prompt.
+    # How many guides an answer is built from.
     #
-    # More context is NOT better. Every chunk is tokens you pay for, and
-    # irrelevant chunks measurably degrade answer quality — the model has to
-    # work out what to ignore. Retrieval quality beats retrieval quantity.
-    RAG_CONTEXT_CHUNKS: int = 5
+    # Five is where more stops helping. A right guide is among the best three
+    # for 63 of the 85 questions in evaluation/, among the best five for 71, and
+    # among the best ten for 72.
+    #
+    # More guides cost little, because most are short: with the ones in
+    # sample_guides/ an answer reads 4,500 characters on average, about 1,100
+    # tokens, and with three guides it was 2,900. But the model has to work out
+    # which of them to ignore, and every one more is a chance to get that wrong.
+    RAG_CONTEXT_GUIDES: int = Field(default=5, ge=1)
+
+    # A guide of up to this many characters goes into the prompt whole, because
+    # the fix is often in the section below the one that matched. 5000 are
+    # about two printed pages.
+    RAG_WHOLE_GUIDE_CHARS: int = Field(default=5000, ge=0)
+
+    # Of a longer guide, this many of the best matching chunks.
+    RAG_CONTEXT_CHUNKS: int = Field(default=5, ge=1)
 
     # How similar a passage must be before it counts as evidence. When nothing
-    # reaches this, the LLM is never called and the user gets a refusal, so
-    # this one number is what separates "not in the guides" from a guess.
+    # reaches this, the LLM is never called and the user gets a refusal. A
+    # question that never reaches the LLM cannot be answered with a guess.
     #
     # A SERVER SETTING, NOT A REQUEST FIELD. POST /ask used to accept it from
     # the client, so anyone signed in could send 0 and switch the rule off.
     #
-    # It belongs to the embedding model: 0.6 suits bge-small, where unrelated
-    # text still scores around 0.5. Change the model and choose it again.
+    # It belongs to the embedding model, so change the model and choose it
+    # again. For this one, going by the questions in evaluation/: 0.6 refuses 2
+    # of the 85 that the guides answer, and 17 of the 30 that they do not. The
+    # other 13 reach the LLM, which then has to refuse by itself. 0.65 would
+    # leave only 6 of those, but only 63 of the good questions would still find
+    # a right guide, instead of 71.
     RAG_MIN_SIMILARITY: float = Field(default=0.6, ge=0.0, le=1.0)
 
     # How many questions one person may ask. Each is a paid LLM call, so with

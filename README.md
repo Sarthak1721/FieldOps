@@ -6,12 +6,16 @@ An on-call assistant for software teams: what is broken, who is on it, and how
 to fix it.
 
 When a service breaks, somebody opens an incident, somebody picks it up, and
-whoever fixes it writes down what worked. Next to that live the team's guides:
-PDFs that say what to do when a service fails. They are chunked, embedded and
-indexed into pgvector, so anyone can ask a question in plain language and get
-an answer **grounded only in those guides**, with the page it came from.
+whoever fixes it writes down what worked. Next to that live the team's guides,
+as Markdown or PDF: what to do when a service fails. Anyone can ask a question
+in plain language and get an answer **grounded only in those guides**, with the
+section or page it came from.
 
-![The home page: Checkout API is down, two unresolved incidents, and who is on them](docs/home.png)
+It comes with 108 real ones, the official runbooks of the
+[prometheus-operator project](https://github.com/prometheus-operator/runbooks),
+so there is something to ask from the first minute.
+
+![The home page: Checkout API is down, three unresolved incidents, and who is on them](docs/home.png)
 
 > **The design decision worth knowing about:** if nothing retrieved clears a
 > similarity floor, the language model is never called at all. The system
@@ -22,8 +26,58 @@ an answer **grounded only in those guides**, with the page it came from.
 > worse than no answer, so "I don't have that in the guides" is a feature
 > rather than a failure.
 >
-> The same rule applies on the way out: an answer that cites no page is
+> The same rule applies on the way out: an answer that cites nothing is
 > withheld, not shown with a warning.
+
+### How a question finds its guide
+
+```
+"My app starts, dies and starts again"
+    │
+    ├──▶  by meaning    pgvector: which pieces say something similar?
+    ├──▶  by words      Postgres full-text search: which share its words?
+    ▼
+both rankings merged  ──▶  nothing close enough? "Not in the guides." No AI call.
+    │
+    ▼
+the best five guides, whole  ──▶  the AI  ──▶  an answer that says where, [1] [2]
+```
+
+- **Markdown is cut at its headings.** One section is one searchable piece, and
+  a block of commands stays together. A PDF has no headings to go by, so it is
+  cut by length.
+- **Every piece is searched together with the name of its guide, spelled out.**
+  The guide is called `KubePodCrashLooping`, and people ask about a pod that keeps
+  crashing. "Restart the pod" on its own could be from anywhere.
+- **Two searches, because neither finds everything.** Meaning knows that a guide
+  about clocks answers a question about NTP, although it never says "NTP". Words
+  find an alert whose exact name was typed, all 108 of them. Positions in the two
+  lists are added up, because the scores cannot be compared (Reciprocal Rank
+  Fusion).
+- **Found by the piece, answered from the whole guide.** The question matches
+  the section that describes the problem. The fix is in the one below it.
+
+### How often it finds the right guide
+
+Measured, not assumed. `python -m evaluation.run` asks 85 questions in everyday
+words that the 108 runbooks answer, and counts how often a right one comes up:
+
+| Search | First | In the top 3 | In the top 5 |
+|---|---:|---:|---:|
+| The first version: cut every 1,000 characters, by meaning | 40% | 66% | 73% |
+| Now, only by meaning | 55% | 74% | 81% |
+| Now, only by words | 45% | 64% | 69% |
+| **Now, both together** | **55%** | **74%** | **84%** |
+
+An answer is built from the best five, so the last column is the one that counts.
+
+It also asks 30 questions that no guide answers, from Redis to butter chicken. 17
+are refused without asking the AI, because nothing comes close enough. The other
+13 look enough like something in the guides that only reading them can tell, and
+that is left to the AI. How well it does that is not measured yet.
+
+CI repeats this on every pull request, puts the numbers on the summary page of
+the run, and fails if the last column falls below 80%.
 
 ### What happens to an incident
 
@@ -37,7 +91,7 @@ open  ──▶  acknowledged  ──▶  resolved
   second, one gets it and the other is told who has it.
 - **It cannot be resolved without saying what fixed it.** That is the part the
   next person needs.
-- **It links to the guides with the question already filled in**, for the right
+- **It links to the guides with the problem already filled in**, for the right
   service.
 
 ---
@@ -50,7 +104,7 @@ the frontend, health-gated in order:
 ```bash
 cp backend/.env.example backend/.env      # then set JWT_SECRET_KEY
 docker compose up -d --build
-docker compose exec api python seed.py    # first run only: demo users and incidents
+docker compose exec api python seed.py    # first run only: demo users, incidents, guides
 ```
 
 | | |
@@ -71,10 +125,11 @@ is what lets you sign in:
 These are demo accounts for a local database. `seed.py` refuses to run unless
 `ENVIRONMENT=local`.
 
-The answering feature needs an LLM key — set `LLM_PROVIDER` to `gemini` or
-`anthropic` in `backend/.env` and supply the matching key. **Without one the
-app runs normally and `/ask` returns 503:** a missing optional integration is
-a degraded feature, never a dead process.
+Written answers need an LLM key — set `LLM_PROVIDER` to `gemini` or
+`anthropic` in `backend/.env` and supply the matching key. **Without one, or
+when the provider is down, the Ask page shows the parts of the guides that fit
+the question instead.** The search runs entirely on your own machine, and a
+missing optional integration is a degraded feature, never a dead process.
 
 Every question is a paid LLM call, so each person may ask 10 a minute and 200
 a day. `ASK_LIMIT_PER_MINUTE` and `ASK_LIMIT_PER_DAY` change that.
@@ -87,14 +142,15 @@ a day. `ASK_LIMIT_PER_MINUTE` and `ASK_LIMIT_PER_DAY` change that.
 |---|---|
 | API | FastAPI 0.115, Pydantic v2, async SQLAlchemy 2.0 + asyncpg |
 | Database | PostgreSQL 16, Alembic migrations |
-| Vectors | pgvector with an HNSW index, cosine distance |
+| Search by meaning | pgvector with an HNSW index, cosine distance |
+| Search by words | PostgreSQL full-text search, a generated `tsvector` with a GIN index |
 | Embeddings | fastembed / ONNX, `BAAI/bge-small-en-v1.5`, 384 dimensions |
 | Answers | Anthropic or Google Gemini, behind a `Protocol` so either is swappable |
 | Background work | One worker process, with a PostgreSQL table as its queue |
 | Auth | JWT access + refresh with rotation, bcrypt, three roles |
 | Frontend | React 18, TypeScript strict, Vite, Tailwind v4, React Router 7, TanStack Query |
-| Tests | pytest (367) and Vitest (117) |
-| CI | GitHub Actions — lint, typecheck, tests, build, migration drift, secret scan |
+| Tests | pytest (463) and Vitest (131) |
+| CI | GitHub Actions — lint, typecheck, tests, search accuracy, build, migration drift, secret scan |
 | Packaging | Multi-stage Docker, nginx, docker compose |
 
 Embeddings run locally on CPU. No embedding data leaves the machine; only the
@@ -150,7 +206,10 @@ the reasoning lives:
 | `backend/app/services/rag.py` | The refusal path, and the system/user prompt split as a security boundary |
 | `backend/app/services/incident.py` | One transaction for an incident and its service, and the race that leaves a service "down" with nothing wrong |
 | `backend/tests/test_incidents_api.py` | That race and three others, reproduced on two real connections |
-| `backend/app/repositories/guide.py` | The vector query — why the operator must match the index, why the similarity floor is applied after the limit |
+| `backend/app/services/guide.py` | Both searches together, and why an answer is built from whole guides |
+| `backend/app/repositories/guide.py` | The two queries, and how a vector index can come back nearly empty although the table is full |
+| `backend/app/services/chunking.py` | Cutting Markdown without cutting a command, and what real guides do to code that expects tidy ones |
+| `backend/evaluation/run.py` | How the search is measured, and against what |
 | `backend/app/worker.py` | A durable queue without Redis or Celery, and how a dead worker is noticed |
 | `backend/app/core/security.py` | bcrypt's 72-byte limit, JWT type claims as an authorization boundary |
 | `frontend/src/lib/apiClient.ts` | Single-flight token refresh, and the stampede it prevents |
@@ -172,7 +231,7 @@ cp .env.example .env
 
 docker compose up -d db     # Postgres 16 + pgvector on host port 5433
 alembic upgrade head
-python seed.py              # first run only: demo users and incidents
+python seed.py              # first run only: demo users, incidents and guides
 uvicorn app.main:app --reload
 ```
 
@@ -182,7 +241,7 @@ cd backend
 python -m app.worker        # indexes uploaded guides
 ```
 
-Without the worker, uploads are accepted but stay "Queued".
+Without the worker, guides are accepted but stay "Queued".
 
 ```bash
 cd frontend
@@ -202,6 +261,7 @@ pytest                      # everything, including integration
 pytest -m "not integration and not slow"    # sub-second feedback loop
 ruff check .
 alembic check               # have the models drifted from the migrations?
+python -m evaluation.run    # does the search still find the right guide?
 
 # frontend
 npm run verify              # typecheck (×2) → lint → test → build
@@ -231,7 +291,7 @@ one whose compromises are stated.
   rather than re-queued: retrying work that died *because of the file* would
   crash the parser on every boot forever. Uploading the same file again
   retries it.
-- **Uploaded PDFs live on a Docker volume**, not object storage. Fine for one
+- **Uploaded files live on a Docker volume**, not object storage. Fine for one
   node; replicas cannot share a filesystem.
 - **Rate limiting is in-process**, for sign-ins and for questions alike. It is
   correct for one API process, approximate for several, and starts again from
@@ -239,6 +299,12 @@ one whose compromises are stated.
 - **The embedding model downloads on first use**, once in the API and once in
   the worker, so a fresh container needs network at startup. Baking it into
   the image is an image-size trade-off not yet made.
+- **The questions behind the accuracy numbers were written for that purpose**,
+  before looking at any result, but not collected from people on call. The
+  settings of the search were chosen with the same ones. So they compare one
+  search with another, and do not promise a success rate.
+- **The guides have to be in English.** Both the embedding model and the
+  full-text search are set up for it.
 - **There is no endpoint to delete a guide.**
 - **Route guards are not security.** They control what renders;
   `require_role` on the backend is the enforcement.
@@ -257,3 +323,7 @@ when there is nothing to ground them in. The last equipment version is tagged
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+The runbooks in `backend/sample_guides` belong to the prometheus-operator
+project and are under the Apache License 2.0. The
+[README](backend/sample_guides/README.md) in there says exactly which ones.

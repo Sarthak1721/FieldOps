@@ -40,8 +40,10 @@ class OneHitRepository(GuideRepository):
     test about giving it back would pass for the wrong reason.
     """
 
-    async def search(self, *args: object, **kwargs: object) -> list[SearchHit]:
-        await super().search(*args, **kwargs)
+    async def search_by_meaning(
+        self, *args: object, **kwargs: object
+    ) -> list[SearchHit]:
+        await super().search_by_meaning(*args, **kwargs)
         return [make_hit()]
 
 
@@ -66,6 +68,19 @@ def allow(client: AsyncClient, *, per_minute: int, per_day: int) -> None:
         day=SlidingWindowRateLimiter(max_requests=per_day, window_seconds=86400),
     )
     overrides(client)[deps.get_question_limiters] = lambda: limiters
+
+
+# --- The question -----------------------------------------------------------
+
+
+async def test_the_title_of_an_incident_is_always_long_enough(
+    engineer_client: AsyncClient, rag: tuple[FakeGuideService, FakeLLM]
+) -> None:
+    """An incident can be called "OOM", and the app asks about it with exactly
+    that."""
+    response = await engineer_client.post("/api/v1/ask", json={"question": "OOM"})
+
+    assert response.status_code == 200
 
 
 # --- The similarity floor ---------------------------------------------------
@@ -97,7 +112,7 @@ async def test_the_floor_comes_from_the_server_settings(
 
     await engineer_client.post("/api/v1/ask", json=QUESTION)
 
-    assert guides.search_calls[0]["min_similarity"] == 0.6
+    assert guides.searches[0]["min_similarity"] == 0.6
 
 
 # --- How often one person may ask -------------------------------------------
@@ -182,10 +197,13 @@ async def test_no_database_connection_is_held_while_the_model_replies(
     in_use: dict[str, int] = {}
 
     class WatchingRepository(OneHitRepository):
-        async def search(self, *args: object, **kwargs: object) -> list[SearchHit]:
-            hits = await super().search(*args, **kwargs)
+        async def whole_guides(
+            self, *args: object, **kwargs: object
+        ) -> list[SearchHit]:
+            """The last thing that is read from the database."""
+            pieces = await super().whole_guides(*args, **kwargs)
             in_use["after the search"] = engine.pool.checkedout()
-            return hits
+            return pieces
 
     class WatchingLLM(FakeLLM):
         async def complete(self, **kwargs: object) -> LLMResponse:
