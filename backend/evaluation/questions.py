@@ -2,13 +2,16 @@
 
 WRITTEN BEFORE LOOKING AT ANY SEARCH RESULT, and not changed since. Questions
 that get adjusted until the search finds them measure nothing but the patience
-of whoever adjusted them. They were also not collected from real users, which
-is the main thing to know about the numbers that come out: they compare one way
-of searching with another, and they do not promise a success rate in practice.
+of whoever adjusted them.
+
+They compare one way of searching with another, and they do not promise a
+success rate in practice, for two reasons. They were not collected from real
+users. And the settings of the search were chosen with these same questions, so
+it will do a little worse on others.
 
 Every question describes a symptom in everyday words, the way somebody would
-type it during an outage. Few of them contain the name of the alert, because
-whoever knows the name can find the guide without any help.
+type it during an outage or put it into the title of an incident. Few of them
+contain the name of the alert. Those are asked separately.
 """
 
 #: Question -> the guides that answer it. More than one where the guides really

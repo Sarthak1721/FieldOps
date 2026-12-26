@@ -1,6 +1,6 @@
 """How often does the search find the right guide?
 
-    python -m evaluation.run             prints two tables
+    python -m evaluation.run             prints three tables
     python -m evaluation.run --details   and what was found for every question
 
 Loads the 108 guides that the questions were written for, asks every question
@@ -17,7 +17,13 @@ import asyncio
 import re
 import sys
 import tempfile
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Mapping,
+    Sequence,
+)
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -45,9 +51,9 @@ SAMPLE_GUIDES = Path(__file__).parent.parent / "sample_guides"
 OWN_FOLDERS = {"checkout-api", "orders-db"}
 
 #: The search has to find a right guide for this share of the questions, among
-#: as many guides as an answer is built from. To be raised to a little below the
-#: result, once the first run with the real model has produced one.
-MINIMUM = 0.50
+#: as many guides as an answer is built from. It was 84% when this was set, and
+#: a pull request should not fail over one question more or less.
+MINIMUM = 0.80
 
 FLOORS = (0.50, 0.55, 0.60, 0.65, 0.70, 0.75)
 
@@ -64,33 +70,44 @@ class Result:
     name: str
     hits: dict[str, list[SearchHit]]
 
-    def place(self, question: str, floor: float = 0.0) -> int | None:
+    def place(
+        self, question: str, right: Sequence[str], floor: float = 0.0
+    ) -> int | None:
         """Where the first right guide is, counted in guides. 1 is the top."""
         titles = dict.fromkeys(
             hit.guide_title for hit in self.hits[question] if hit.similarity >= floor
         )
         for place, title in enumerate(titles, start=1):
-            if title in ANSWERED[question]:
+            if title in right:
                 return place
         return None
 
-    def found(self, within: int, floor: float = 0.0) -> float:
-        """The share of the covered questions that find a right guide."""
-        places = [self.place(question, floor) for question in ANSWERED]
+    def found(
+        self, answers: Mapping[str, Sequence[str]], within: int, floor: float = 0.0
+    ) -> float:
+        """The share of these questions that find a right guide."""
+        places = [
+            self.place(question, right, floor) for question, right in answers.items()
+        ]
         return sum(p is not None and p <= within for p in places) / len(places)
 
-    def refused(self, floor: float) -> float:
-        """The share of the other questions that find nothing, as they should."""
+    def refused(self, questions: Sequence[str], floor: float) -> float:
+        """The share of these questions that find nothing at all."""
         empty = [
             all(hit.similarity < floor for hit in self.hits[question])
-            for question in NOT_COVERED
+            for question in questions
         ]
         return sum(empty) / len(empty)
 
 
 async def ask_everything(name: str, search: Search) -> Result:
-    questions = [*ANSWERED, *NOT_COVERED]
+    questions = [*ANSWERED, *NOT_COVERED, *alert_names()]
     return Result(name, {question: await search(question) for question in questions})
+
+
+def alert_names() -> dict[str, list[str]]:
+    """What somebody types who copies the name out of an alert."""
+    return {path.stem: [path.stem] for path in guide_files()}
 
 
 # --- The guides, twice ------------------------------------------------------
@@ -181,15 +198,19 @@ async def index_like_before(session: AsyncSession, model: EmbeddingModel) -> int
 # --- Reporting --------------------------------------------------------------
 
 
-def accuracy_table(results: Sequence[Result]) -> str:
+def accuracy_table(
+    title: str, answers: Mapping[str, Sequence[str]], results: Sequence[Result]
+) -> str:
     rows = [
-        f"### {len(ANSWERED)} questions that the guides answer",
+        f"### {title}",
         "",
         "| Search | Right guide first | In the top 3 | In the top 5 |",
         "|---|---:|---:|---:|",
     ]
     for result in results:
-        shares = " | ".join(f"{result.found(within):.0%}" for within in (1, 3, 5))
+        shares = " | ".join(
+            f"{result.found(answers, within):.0%}" for within in (1, 3, 5)
+        )
         rows.append(f"| {result.name} | {shares} |")
     return "\n".join(rows)
 
@@ -197,12 +218,14 @@ def accuracy_table(results: Sequence[Result]) -> str:
 def refusal_table(result: Result, settings: Settings) -> str:
     guides = settings.RAG_CONTEXT_GUIDES
     rows = [
-        f"### {len(NOT_COVERED)} questions that they do not",
+        f"### And {len(NOT_COVERED)} questions that they do not answer",
         "",
-        "Nothing below the floor counts as found. A higher floor refuses more of",
-        "the questions that nothing answers, and loses more of the others.",
+        "Nothing below the floor counts as found. If that leaves nothing, the",
+        "question is refused without asking the AI. A higher floor refuses more",
+        "of the questions that nothing answers, and loses more of the others.",
         "",
-        f"| Floor | Answered: right guide in the top {guides} | Not: refused |",
+        f"| Floor | Answered: right guide in the top {guides} "
+        "| Not answered: refused |",
         "|---|---:|---:|",
     ]
     for floor in FLOORS:
@@ -210,8 +233,8 @@ def refusal_table(result: Result, settings: Settings) -> str:
         if floor == settings.RAG_MIN_SIMILARITY:
             name = f"**{name}, as the app does it**"
         rows.append(
-            f"| {name} | {result.found(guides, floor):.0%} "
-            f"| {result.refused(floor):.0%} |"
+            f"| {name} | {result.found(ANSWERED, guides, floor):.0%} "
+            f"| {result.refused(NOT_COVERED, floor):.0%} |"
         )
     return "\n".join(rows)
 
@@ -219,8 +242,8 @@ def refusal_table(result: Result, settings: Settings) -> str:
 def details(results: Sequence[Result]) -> str:
     """Every question with the best five guides, to see where it goes wrong."""
     lines = []
-    for question in [*ANSWERED, *NOT_COVERED]:
-        right = ANSWERED.get(question, [])
+    answers = ANSWERED | {question: [] for question in NOT_COVERED} | alert_names()
+    for question, right in answers.items():
         lines += ["", question, f"    right: {', '.join(right) or 'none of them'}"]
         for result in results:
             best: dict[str, float] = {}
@@ -318,12 +341,23 @@ def main() -> int:
 
     # The tables are Markdown on stdout, so CI can put them on its summary page.
     # Everything else goes to stderr and stays in the log.
-    print(accuracy_table(results), refusal_table(results[-1], settings), sep="\n\n")
+    print(
+        accuracy_table(
+            f"{len(ANSWERED)} questions that the guides answer", ANSWERED, results
+        ),
+        accuracy_table(
+            f"The names of all {len(alert_names())} alerts, typed as they are",
+            alert_names(),
+            results,
+        ),
+        refusal_table(results[-1], settings),
+        sep="\n\n",
+    )
     if arguments.details:
         print(details(results), file=sys.stderr)
 
     reached = results[-1].found(
-        settings.RAG_CONTEXT_GUIDES, settings.RAG_MIN_SIMILARITY
+        ANSWERED, settings.RAG_CONTEXT_GUIDES, settings.RAG_MIN_SIMILARITY
     )
     if reached < MINIMUM:
         print(

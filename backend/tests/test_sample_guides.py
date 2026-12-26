@@ -124,12 +124,8 @@ def hit(title: str, similarity: float) -> SearchHit:
     )
 
 
-def test_places_are_counted_in_guides(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_places_are_counted_in_guides() -> None:
     """Three pieces of one wrong guide are one place, not three."""
-    monkeypatch.setattr(
-        "evaluation.run.ANSWERED", {"late": ["Right"], "never": ["Right"]}
-    )
-    monkeypatch.setattr("evaluation.run.NOT_COVERED", ["tax", "weather"])
     wrong = [hit("Wrong", 0.8)] * 3
     result = Result(
         name="",
@@ -141,10 +137,13 @@ def test_places_are_counted_in_guides(monkeypatch: pytest.MonkeyPatch) -> None:
         },
     )
 
-    assert result.place("late") == 2
-    assert result.place("never") is None
-    assert (result.found(within=1), result.found(within=2)) == (0, 0.5)
+    assert result.place("late", ["Right"]) == 2
+    assert result.place("never", ["Right"]) is None
+    answers = {"late": ["Right"], "never": ["Right"]}
+    assert result.found(answers, within=1) == 0
+    assert result.found(answers, within=2) == 0.5
     # Below the floor does not count. The second piece of the guide still does.
-    assert result.place("late", floor=0.7) == 2
-    assert result.place("late", floor=0.95) is None
-    assert (result.refused(floor=0.6), result.refused(floor=0.7)) == (0.5, 1)
+    assert result.place("late", ["Right"], floor=0.7) == 2
+    assert result.place("late", ["Right"], floor=0.95) is None
+    assert result.refused(["tax", "weather"], floor=0.6) == 0.5
+    assert result.refused(["tax", "weather"], floor=0.7) == 1
