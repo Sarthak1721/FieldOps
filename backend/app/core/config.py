@@ -242,8 +242,8 @@ class Settings(BaseSettings):
     LLM_TEMPERATURE: float | None = None
 
     # Seconds. An LLM call is the slowest thing this application does, and
-    # without a timeout a hung provider holds a request — and a database
-    # connection from the pool — indefinitely.
+    # without a timeout a provider that hangs keeps whoever asked waiting
+    # forever.
     LLM_TIMEOUT_SECONDS: float = 30.0
 
     # How many guides an answer is built from.
