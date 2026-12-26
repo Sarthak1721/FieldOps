@@ -2,37 +2,55 @@
 
 [![CI](https://github.com/Sarthak1721/FieldOps/actions/workflows/ci.yml/badge.svg)](https://github.com/Sarthak1721/FieldOps/actions/workflows/ci.yml)
 
-Industrial asset inspection and maintenance assistant.
+An on-call assistant for software teams: what is broken, who is on it, and how
+to fix it.
 
-Technicians log inspections against equipment — pumps, compressors, valves.
-Supervisors upload the equipment manuals as PDFs, which are chunked, embedded
-and indexed into pgvector. Anyone can then ask an operational question in plain
-language and get an answer **grounded only in those manuals**, with page-level
-citations they can walk over and verify.
+When a service breaks, somebody opens an incident, somebody picks it up, and
+whoever fixes it writes down what worked. Next to that live the team's guides:
+PDFs that say what to do when a service fails. They are chunked, embedded and
+indexed into pgvector, so anyone can ask a question in plain language and get
+an answer **grounded only in those guides**, with the page it came from.
+
+![The home page: Checkout API is down, two unresolved incidents, and who is on them](docs/home.png)
 
 > **The design decision worth knowing about:** if nothing retrieved clears a
 > similarity floor, the language model is never called at all. The system
 > returns a refusal, not a guess.
 >
 > A model handed a question with no context will answer it anyway — fluently
-> and confidently. In a plant, a confident wrong answer about a thermal limit
-> is worse than no answer, so "I don't have that in the manuals" is a feature
+> and confidently. In the middle of an outage, a confident wrong command is
+> worse than no answer, so "I don't have that in the guides" is a feature
 > rather than a failure.
 >
 > The same rule applies on the way out: an answer that cites no page is
 > withheld, not shown with a warning.
 
+### What happens to an incident
+
+```
+open  ──▶  acknowledged  ──▶  resolved
+```
+
+- **A critical incident marks its service as down**, and resolving the last one
+  marks it healthy again. Nobody has to remember to do either.
+- **Only one person can acknowledge it.** When two press the button in the same
+  second, one gets it and the other is told who has it.
+- **It cannot be resolved without saying what fixed it.** That is the part the
+  next person needs.
+- **It links to the guides with the question already filled in**, for the right
+  service.
+
 ---
 
 ## Run it
 
-One command brings up Postgres, the API, the worker that indexes manuals and
+One command brings up Postgres, the API, the worker that indexes guides and
 the frontend, health-gated in order:
 
 ```bash
 cp backend/.env.example backend/.env      # then set JWT_SECRET_KEY
 docker compose up -d --build
-docker compose exec api python seed.py    # first run only: demo users and assets
+docker compose exec api python seed.py    # first run only: demo users and incidents
 ```
 
 | | |
@@ -44,11 +62,11 @@ docker compose exec api python seed.py    # first run only: demo users and asset
 A new database has no users, and only an admin can create one, so the seed step
 is what lets you sign in:
 
-| Role | Email | Password |
-|---|---|---|
-| Admin | `admin@fieldops.dev` | `admin123` |
-| Supervisor | `supervisor@fieldops.dev` | `super123` |
-| Technician | `tech@fieldops.dev` | `tech1234` |
+| Role | Email | Password | May |
+|---|---|---|---|
+| Engineer | `engineer@fieldops.dev` | `engineer123` | open, pick up and resolve incidents, and ask questions |
+| Lead | `lead@fieldops.dev` | `lead1234` | also add and change services, and upload guides |
+| Admin | `admin@fieldops.dev` | `admin123` | also create accounts, through the API |
 
 These are demo accounts for a local database. `seed.py` refuses to run unless
 `ENVIRONMENT=local`.
@@ -75,7 +93,7 @@ a day. `ASK_LIMIT_PER_MINUTE` and `ASK_LIMIT_PER_DAY` change that.
 | Background work | One worker process, with a PostgreSQL table as its queue |
 | Auth | JWT access + refresh with rotation, bcrypt, three roles |
 | Frontend | React 18, TypeScript strict, Vite, Tailwind v4, React Router 7, TanStack Query |
-| Tests | pytest (304) and Vitest (79) |
+| Tests | pytest (367) and Vitest (117) |
 | CI | GitHub Actions — lint, typecheck, tests, build, migration drift, secret scan |
 | Packaging | Multi-stage Docker, nginx, docker compose |
 
@@ -110,11 +128,15 @@ that change.** One layer.
 Cross-cutting: `app/core/` (config, logging, security, rate limiting),
 `app/schemas/` (API contracts), `app/models/` (ORM tables).
 
-Separate schemas per direction — `AssetCreate`, `AssetUpdate`, `AssetRead` —
-because the fields differ by direction and one shared class would force every
-field to be optional, destroying validation on create and opening the door to
-mass assignment. `AssetRead` is a security boundary: a new column stays
-private until someone deliberately exposes it.
+Separate schemas per direction — `ServiceCreate`, `ServiceUpdate`,
+`ServiceRead` — because the fields differ by direction and one shared class
+would force every field to be optional, destroying validation on create and
+opening the door to mass assignment. `ServiceRead` is a security boundary: a
+new column stays private until someone deliberately exposes it.
+
+"Service" means two things here, and there is no way around it: the things a
+team runs, and the layer that holds the business rules. The rules for the
+former live in `ServiceCatalog`, so that nothing is called `ServiceService`.
 
 ---
 
@@ -126,7 +148,9 @@ the reasoning lives:
 | File | Why |
 |---|---|
 | `backend/app/services/rag.py` | The refusal path, and the system/user prompt split as a security boundary |
-| `backend/app/repositories/manual.py` | The vector query — why the operator must match the index, why the similarity floor is applied after the limit |
+| `backend/app/services/incident.py` | One transaction for an incident and its service, and the race that leaves a service "down" with nothing wrong |
+| `backend/tests/test_incidents_api.py` | That race and three others, reproduced on two real connections |
+| `backend/app/repositories/guide.py` | The vector query — why the operator must match the index, why the similarity floor is applied after the limit |
 | `backend/app/worker.py` | A durable queue without Redis or Celery, and how a dead worker is noticed |
 | `backend/app/core/security.py` | bcrypt's 72-byte limit, JWT type claims as an authorization boundary |
 | `frontend/src/lib/apiClient.ts` | Single-flight token refresh, and the stampede it prevents |
@@ -148,14 +172,14 @@ cp .env.example .env
 
 docker compose up -d db     # Postgres 16 + pgvector on host port 5433
 alembic upgrade head
-python seed.py              # first run only: demo users and assets
+python seed.py              # first run only: demo users and incidents
 uvicorn app.main:app --reload
 ```
 
 ```bash
 # in a second terminal, with the same virtual environment active
 cd backend
-python -m app.worker        # indexes uploaded manuals
+python -m app.worker        # indexes uploaded guides
 ```
 
 Without the worker, uploads are accepted but stay "Queued".
@@ -200,7 +224,9 @@ Deliberate, with the reasoning recorded where each shortcut lives. Listed
 because a system whose compromises are undocumented is harder to trust than
 one whose compromises are stated.
 
-- **One manual is indexed at a time.** Uploads wait their turn and survive a
+- **Alerts do not open incidents yet.** A person does, and nobody is paged:
+  this shows what is wrong to whoever is looking.
+- **One guide is indexed at a time.** Uploads wait their turn and survive a
   restart. One that was half done when the worker died is marked `failed`
   rather than re-queued: retrying work that died *because of the file* would
   crash the parser on every boot forever. Uploading the same file again
@@ -213,9 +239,18 @@ one whose compromises are stated.
 - **The embedding model downloads on first use**, once in the API and once in
   the worker, so a fresh container needs network at startup. Baking it into
   the image is an image-size trade-off not yet made.
-- **There is no manual delete endpoint.**
+- **There is no endpoint to delete a guide.**
 - **Route guards are not security.** They control what renders;
   `require_role` on the backend is the enforcement.
+
+---
+
+## Where it came from
+
+FieldOps began as a tool for industrial equipment, with assets, inspections and
+manuals. The idea worth keeping was the answers: grounded, cited, and refused
+when there is nothing to ground them in. The last equipment version is tagged
+[`equipment-version`](https://github.com/Sarthak1721/FieldOps/tree/equipment-version).
 
 ---
 
