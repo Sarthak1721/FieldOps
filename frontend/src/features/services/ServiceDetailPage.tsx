@@ -19,6 +19,8 @@ import {
   Spinner,
 } from '../../components/Feedback'
 import { Pagination } from '../../components/Pagination'
+import { isWebAddress } from '../../lib/links'
+import { AlertsPanel } from '../alerts/AlertsPanel'
 import { useAuth } from '../auth/AuthContext'
 import { GuidesPanel } from '../guides/GuidesPanel'
 import { IncidentRows } from '../incidents/IncidentRows'
@@ -105,6 +107,8 @@ export default function ServiceDetailPage() {
       )}
 
       <IncidentHistory service={record} />
+      {/* Nothing can go wrong with a retired service, so no alert is accepted. */}
+      {record.status !== 'retired' && <AlertsPanel service={record} canEdit={canEdit} />}
       <GuidesPanel serviceId={record.id} canUpload={canEdit} />
       {canEdit && <ManageService service={record} />}
     </div>
@@ -122,15 +126,8 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/**
- * A link, but only for http(s).
- *
- * The API refuses anything else when a service is saved, so this should never
- * matter. It costs one line, and the thing it stops is somebody else's script
- * running in this browser at the first click.
- */
 function WebAddress({ url }: { url: string }) {
-  if (!/^https?:\/\//i.test(url)) return url
+  if (!isWebAddress(url)) return url
 
   return (
     <a

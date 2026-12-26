@@ -2,12 +2,13 @@
 
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 
-import { listGuides, uploadGuide } from './api'
+import { getGuide, getGuideFile, listGuides, readGuide, uploadGuide } from './api'
 import { isTerminal, type Guide } from './types'
 
 export const guideKeys = {
   all: ['guides'] as const,
   forService: (serviceId: number) => [...guideKeys.all, serviceId] as const,
+  one: (guideId: number) => [...guideKeys.all, 'one', guideId] as const,
 }
 
 /** How often to re-ask while a guide is still being processed. */
@@ -42,6 +43,30 @@ export function useGuides(serviceId: number) {
     // guide and switches to email should come back to a finished result
     // rather than to a spinner that only resumes when observed.
     refetchIntervalInBackground: true,
+  })
+}
+
+export function useGuide(guideId: number) {
+  return useQuery({
+    queryKey: guideKeys.one(guideId),
+    queryFn: () => getGuide(guideId),
+    enabled: Number.isFinite(guideId),
+  })
+}
+
+export function useGuideText(guideId: number) {
+  return useQuery({
+    queryKey: [...guideKeys.one(guideId), 'text'],
+    queryFn: () => readGuide(guideId),
+  })
+}
+
+export function useGuideFile(guideId: number) {
+  return useQuery({
+    queryKey: [...guideKeys.one(guideId), 'file'],
+    queryFn: () => getGuideFile(guideId),
+    // A file never changes, and it can be twenty megabytes.
+    staleTime: Infinity,
   })
 }
 

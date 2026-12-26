@@ -15,4 +15,6 @@ export const incidentKeys = {
   forService: (serviceId: number, params: IncidentListParams) =>
     [...incidentKeys.lists(), { serviceId }, params] as const,
   detail: (id: number) => [...incidentKeys.all, 'detail', id] as const,
+  alerts: (id: number, ...state: (string | null | undefined)[]) =>
+    [...incidentKeys.detail(id), 'alerts', ...state] as const,
 }

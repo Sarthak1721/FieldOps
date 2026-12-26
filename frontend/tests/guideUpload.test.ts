@@ -92,6 +92,7 @@ describe('withUploaded', () => {
     title: `Guide ${id}`,
     original_filename: 'guide.pdf',
     byte_size: 1_000,
+    is_pdf: true,
     page_count: null,
     status,
     error_message: null,

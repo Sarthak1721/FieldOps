@@ -13,6 +13,7 @@ from app.models.user import User
 from app.repositories.incident import IncidentRepository
 from app.repositories.service import ServiceRepository
 from app.schemas.incident import IncidentCreate
+from app.services import outage
 
 logger = logging.getLogger(__name__)
 
@@ -131,12 +132,8 @@ class IncidentService:
         # Two writes, one transaction. "There is a critical incident" and "the
         # service is healthy" must never both be true, not even for the
         # moment between two commits.
-        if (
-            payload.severity is IncidentSeverity.CRITICAL
-            and service.status is ServiceStatus.HEALTHY
-        ):
-            service.status = ServiceStatus.DOWN
-            logger.info("Service %s is down: %s", service.slug, payload.title)
+        if payload.severity is IncidentSeverity.CRITICAL:
+            outage.begin(service, payload.title)
 
         await self._session.commit()
         logger.info(
@@ -190,6 +187,11 @@ class IncidentService:
         # goes wrong in any other order.
         service = await self._services.get_for_update(incident.service_id)
 
+        # AGAIN, now that nobody else can change it. While this was waiting, an
+        # alert may have made a warning critical and marked the service down.
+        # Going by the old severity would leave it down for good.
+        incident = await self.get(incident_id)
+
         resolved = await self._repository.resolve(
             incident_id,
             user_id=user.id,
@@ -199,25 +201,18 @@ class IncidentService:
         if not resolved:
             await self._session.commit()   # nothing changed; lets go of the lock
             incident = await self.get(incident_id)
+            if incident.resolved_by is None:
+                raise ConflictError(
+                    "The alert has stopped, so this has already closed by itself."
+                )
             raise ConflictError(
                 f"{incident.resolved_by.full_name} has already resolved this."
             )
 
         # `service` can only be None if it was deleted, and deleting one with
         # unresolved incidents is refused.
-        if (
-            service is not None
-            and service.status is ServiceStatus.DOWN
-            and incident.severity is IncidentSeverity.CRITICAL
-        ):
-            still_critical = await self._repository.count(
-                service_id=service.id,
-                severity=IncidentSeverity.CRITICAL,
-                resolved=False,
-            )
-            if still_critical == 0:
-                service.status = ServiceStatus.HEALTHY
-                logger.info("Service %s is healthy again", service.slug)
+        if service is not None and incident.severity is IncidentSeverity.CRITICAL:
+            await outage.end_if_over(service, self._repository)
 
         await self._session.commit()
         logger.info("Incident id=%s resolved by user id=%s", incident_id, user.id)

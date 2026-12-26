@@ -121,11 +121,16 @@ class IncidentRead(BaseModel):
     service: ServiceSummary
 
     opened_at: datetime
-    opened_by: PersonSummary
+    opened_by: PersonSummary | None = Field(description="Null if an alert opened it.")
+    alert_stopped_at: datetime | None = Field(
+        description="When its alerts stopped. Null while one is firing."
+    )
     acknowledged_at: datetime | None
     acknowledged_by: PersonSummary | None
     resolved_at: datetime | None
-    resolved_by: PersonSummary | None
+    resolved_by: PersonSummary | None = Field(
+        description="Null if it closed by itself, because the alert stopped."
+    )
     resolution: str | None
 
     created_at: datetime

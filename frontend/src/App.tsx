@@ -4,6 +4,7 @@ import LoginPage from './features/auth/LoginPage'
 import { AppLayout } from './components/AppLayout'
 import { ProtectedRoute, RoleRoute } from './routes/ProtectedRoute'
 import AskPage from './features/ask/AskPage'
+import GuidePage from './features/guides/GuidePage'
 import IncidentDetailPage from './features/incidents/IncidentDetailPage'
 import IncidentFormPage from './features/incidents/IncidentFormPage'
 import IncidentListPage from './features/incidents/IncidentListPage'
@@ -46,6 +47,7 @@ export default function App() {
           </Route>
 
           <Route path="/services/:serviceId" element={<ServiceDetailPage />} />
+          <Route path="/guides/:guideId" element={<GuidePage />} />
           <Route path="/ask" element={<AskPage />} />
         </Route>
       </Route>

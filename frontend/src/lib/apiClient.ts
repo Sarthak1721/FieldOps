@@ -31,7 +31,7 @@ import {
 } from './tokens'
 
 const BASE_URL = import.meta.env.VITE_API_BASE_URL ?? 'http://127.0.0.1:8000'
-const API_PREFIX = '/api/v1'
+export const API_URL = `${BASE_URL}/api/v1`
 
 /** The backend's error envelope, identical on every endpoint. */
 export interface ApiErrorBody {
@@ -128,7 +128,7 @@ async function refreshAccessToken(): Promise<string> {
   }
 
   refreshInFlight = (async () => {
-    const response = await fetch(`${BASE_URL}${API_PREFIX}/auth/refresh`, {
+    const response = await fetch(`${API_URL}/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
@@ -169,6 +169,8 @@ async function refreshAccessToken(): Promise<string> {
 
 interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown
+  /** What a successful answer contains. JSON unless something else is said. */
+  expect?: 'json' | 'file'
   /** Internal: prevents infinite retry loops. */
   _isRetry?: boolean
 }
@@ -180,7 +182,7 @@ export async function request<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const { body, _isRetry, headers, ...rest } = options
+  const { body, expect = 'json', _isRetry, headers, ...rest } = options
 
   const accessToken = getAccessToken()
   const requestHeaders = new Headers(headers)
@@ -200,7 +202,7 @@ export async function request<T>(
     requestHeaders.set('Content-Type', 'application/json')
   }
 
-  const response = await fetch(`${BASE_URL}${API_PREFIX}${path}`, {
+  const response = await fetch(`${API_URL}${path}`, {
     ...rest,
     headers: requestHeaders,
     body: body === undefined ? undefined : isFormData ? body : JSON.stringify(body),
@@ -232,11 +234,12 @@ export async function request<T>(
     return undefined as T
   }
 
-  return (await response.json()) as T
+  return (await (expect === 'file' ? response.blob() : response.json())) as T
 }
 
 export const api = {
   get: <T>(path: string) => request<T>(path),
+  getFile: (path: string) => request<Blob>(path, { expect: 'file' }),
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'POST', body }),
   patch: <T>(path: string, body?: unknown) =>

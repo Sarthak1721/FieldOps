@@ -71,6 +71,24 @@ def get_engine() -> AsyncEngine:
     )
 
 
+#: How a session behaves here. THE TESTS USE THIS TOO. With the defaults of
+#: SQLAlchemy, theirs would write a pending change down before every query and ours
+#: would not, so a service that forgets to flush would pass every test and fail at
+#: the first real request.
+SESSION_OPTIONS = {
+    # Default SQLAlchemy behaviour expires every object after commit, so touching
+    # any attribute afterwards fires a fresh SELECT. Under asyncio that lazy reload
+    # happens outside an await and raises MissingGreenlet — a baffling error the
+    # first time you meet it. Turning expiry off means committed objects stay
+    # usable, which is exactly what a request handler needs.
+    "expire_on_commit": False,
+    # Do not flush pending changes automatically before every query. Autoflush
+    # causes surprising, hard-to-trace writes at unexpected moments. We prefer
+    # flushes to be explicit and obvious.
+    "autoflush": False,
+}
+
+
 @lru_cache
 def get_sessionmaker() -> async_sessionmaker[AsyncSession]:
     """Build (once) the factory that produces Sessions.
@@ -86,19 +104,7 @@ def get_sessionmaker() -> async_sessionmaker[AsyncSession]:
     DELETE statements, in dependency order, in one transaction.
     """
     return async_sessionmaker(
-        bind=get_engine(),
-        class_=AsyncSession,
-        # Default SQLAlchemy behaviour expires every object after commit,
-        # so touching any attribute afterwards fires a fresh SELECT. Under
-        # asyncio that lazy reload happens outside an await and raises
-        # MissingGreenlet — a baffling error the first time you meet it.
-        # Turning expiry off means committed objects stay usable, which is
-        # exactly what a request handler needs.
-        expire_on_commit=False,
-        # Do not flush pending changes automatically before every query.
-        # Autoflush causes surprising, hard-to-trace writes at unexpected
-        # moments. We prefer flushes to be explicit and obvious.
-        autoflush=False,
+        bind=get_engine(), class_=AsyncSession, **SESSION_OPTIONS
     )
 
 

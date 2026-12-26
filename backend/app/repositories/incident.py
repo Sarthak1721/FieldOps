@@ -39,6 +39,24 @@ class IncidentRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_unresolved_by_alert(
+        self, service_id: int, alert_group: str
+    ) -> Incident | None:
+        """The incident that these alerts are about, if it is not over yet.
+
+        At most one: uq_incidents_unresolved_alert_group makes sure of it.
+        """
+        result = await self._session.execute(
+            select(Incident)
+            .where(
+                Incident.service_id == service_id,
+                Incident.alert_group == alert_group,
+                Incident.status != IncidentStatus.RESOLVED,
+            )
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
     async def list(
         self,
         *,
@@ -162,11 +180,35 @@ class IncidentRepository:
         )
         return bool(result.rowcount)
 
+    async def close_unless_taken(
+        self, incident_id: int, *, at: datetime, resolution: str
+    ) -> bool:
+        """End an incident that nobody has picked up. False if somebody has.
+
+        CONDITIONAL LIKE THE TWO ABOVE, and here it settles who comes first.
+        The alert stops in the same second in which somebody presses
+        "Acknowledge". Either they get it and it stays open for them, or it is
+        over and they are told so. It is never closed under their hands.
+        """
+        result = await self._session.execute(
+            update(Incident)
+            .where(Incident.id == incident_id, Incident.status == IncidentStatus.OPEN)
+            .values(
+                status=IncidentStatus.RESOLVED, resolved_at=at, resolution=resolution
+            )
+            .execution_options(synchronize_session=False)
+        )
+        return bool(result.rowcount)
+
     # --- Writes -------------------------------------------------------------
 
     def add(self, incident: Incident) -> Incident:
         self._session.add(incident)
         return incident
+
+    async def flush(self) -> None:
+        """Send what is staged, so that a new incident has its id. No commit."""
+        await self._session.flush()
 
     # --- Query construction -------------------------------------------------
 

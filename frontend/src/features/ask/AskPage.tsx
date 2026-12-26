@@ -22,6 +22,7 @@ import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { describeError, Spinner } from '../../components/Feedback'
+import { guideLink } from '../guides/api'
 import { GuideText } from '../guides/GuideText'
 import type { SearchResult } from '../guides/types'
 import { useServices } from '../services/queries'
@@ -223,6 +224,7 @@ function Answer({ response }: { response: AskResponse }) {
           <Passage
             key={citation.number}
             number={citation.number}
+            guideId={citation.guide_id}
             title={citation.guide_title}
             page={citation.page_number}
             section={citation.section}
@@ -264,6 +266,7 @@ function GuidesOnly({ reason, results }: { reason: string; results: SearchResult
         {results.map((result) => (
           <Passage
             key={result.chunk_id}
+            guideId={result.guide_id}
             title={result.guide_title}
             page={result.page_number}
             section={result.section}
@@ -279,6 +282,7 @@ function GuidesOnly({ reason, results }: { reason: string; results: SearchResult
 /** A piece of a guide, with where it comes from. Numbered if an answer cites it. */
 function Passage({
   number,
+  guideId,
   title,
   page,
   section,
@@ -286,6 +290,7 @@ function Passage({
   similarity,
 }: {
   number?: number
+  guideId: number
   title: string
   page: number | null
   section: string | null
@@ -303,7 +308,16 @@ function Passage({
             {number}
           </span>
         )}
-        <span className="min-w-0 break-words font-medium text-slate-800">{title}</span>
+        {/* IN A NEW TAB. The answer lives on this page only, and getting it back
+            means asking, and paying, again. */}
+        <a
+          href={guideLink(guideId, { section, page })}
+          target="_blank"
+          className="min-w-0 break-words font-medium text-slate-800 underline underline-offset-2 hover:text-slate-950"
+        >
+          {title}
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
         {/* WHERE IT IS WRITTEN IS THE FEATURE. "See page 42" is something an
             engineer can check before running a command; "somewhere in this
             guide" is a research project in the middle of an outage. A PDF has
@@ -316,7 +330,7 @@ function Passage({
           </span>
         )}
       </div>
-      <GuideText text={text} />
+      <GuideText text={text} className="text-xs text-slate-600" />
     </li>
   )
 }

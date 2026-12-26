@@ -114,8 +114,16 @@ function IncidentRow({
         {incident.status === 'acknowledged' && (
           <p className="text-slate-600">{incident.acknowledged_by?.full_name} is on it</p>
         )}
+        {/* What is left to do is one sentence, and this is the reminder. */}
+        {incident.status === 'acknowledged' && incident.alert_stopped_at && (
+          <p className="text-slate-500">The alert has stopped</p>
+        )}
         {isResolved && (
-          <p className="text-slate-500">Resolved by {incident.resolved_by?.full_name}</p>
+          <p className="text-slate-500">
+            {incident.resolved_by
+              ? `Resolved by ${incident.resolved_by.full_name}`
+              : 'Closed by itself'}
+          </p>
         )}
       </div>
     </li>

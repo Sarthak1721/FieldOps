@@ -23,10 +23,21 @@ class GuideRead(BaseModel):
     title: str
     original_filename: str
     byte_size: int
+    is_pdf: bool = Field(description="A PDF is read as a file, Markdown as text.")
     page_count: int | None
     status: GuideStatus
     error_message: str | None
     created_at: datetime
+
+
+class GuideSection(BaseModel):
+    """One section of a Markdown guide."""
+
+    name: str | None = Field(
+        description="The same as `section` in a search result. Null for text "
+        "above the first heading."
+    )
+    text: str
 
 
 class SearchResult(BaseModel):

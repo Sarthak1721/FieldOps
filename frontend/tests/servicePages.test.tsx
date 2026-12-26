@@ -25,6 +25,7 @@ describe('editing a service', () => {
         'PATCH /services/1': () => [200, CHECKOUT],
         'GET /services/1/incidents': () => [200, page([])],
         'GET /services/1/guides': () => [200, []],
+        'GET /services/1/alert-key': () => [200, null],
       },
       {
         role: 'lead',
@@ -98,6 +99,7 @@ describe('a service page', () => {
     'GET /services/1': () => [200, CHECKOUT] as [number, unknown],
     'GET /services/1/incidents': () => [200, page([])] as [number, unknown],
     'GET /services/1/guides': () => [200, []] as [number, unknown],
+    'GET /services/1/alert-key': () => [200, null] as [number, unknown],
   }
 
   it('lets an engineer report a problem, and nothing else', async () => {

@@ -5,11 +5,11 @@
 An on-call assistant for software teams: what is broken, who is on it, and how
 to fix it.
 
-When a service breaks, somebody opens an incident, somebody picks it up, and
-whoever fixes it writes down what worked. Next to that live the team's guides,
-as Markdown or PDF: what to do when a service fails. Anyone can ask a question
-in plain language and get an answer **grounded only in those guides**, with the
-section or page it came from.
+When a service breaks, its monitoring opens an incident, or a person does.
+Somebody picks it up, and whoever fixes it writes down what worked. Next to that
+live the team's guides, as Markdown or PDF: what to do when a service fails.
+Anyone can ask a question in plain language and get an answer **grounded only in
+those guides**, with the section or page it came from.
 
 It comes with 108 real ones, the official runbooks of the
 [prometheus-operator project](https://github.com/prometheus-operator/runbooks),
@@ -89,10 +89,65 @@ open  ──▶  acknowledged  ──▶  resolved
   marks it healthy again. Nobody has to remember to do either.
 - **Only one person can acknowledge it.** When two press the button in the same
   second, one gets it and the other is told who has it.
-- **It cannot be resolved without saying what fixed it.** That is the part the
+- **Nobody can resolve it without saying what fixed it.** That is the part the
   next person needs.
 - **It links to the guides with the problem already filled in**, for the right
   service.
+
+### How an alert becomes an incident
+
+```
+Prometheus  ──▶  Alertmanager  ──▶  POST /api/v1/alerts  ──▶  an incident, and its guide
+```
+
+![An incident that an alert opened: what is affected, and a button for the guide with the same name](docs/alert.png)
+
+- **One problem is one incident.** Three pods that crash for the same reason are
+  three alerts in one incident. Alertmanager repeats itself, sends a message
+  again if it gets no answer, and in a cluster would rather say something twice
+  than not at all. None of that opens a second one.
+- **The guide is there without a search and without an AI.** Runbooks are named
+  after the alert they are for, so the one with the same name is the right one.
+- **If the alert stops before anybody has looked, the incident closes by itself.**
+  If somebody has picked it up, it stays theirs. They are the one who knows why
+  it stopped, and the next person needs that sentence.
+- **Every service has a key of its own.** The key says which service a message is
+  about, a lead can replace it, and the database only has a hash of it.
+
+You do not need a monitoring system to see it. Once FieldOps is running (see
+below), this lets a pod in the demo cluster crash, and recover:
+
+```bash
+docker compose exec api python send_alert.py          # without Docker: in backend/
+docker compose exec api python send_alert.py --stop
+```
+
+For a real one, create a key on the page of a service. It comes with the
+`receivers` part of this `alertmanager.yml`, and the route is up to you:
+
+```yaml
+route:
+  receiver: your-default
+  routes:
+    - receiver: fieldops-checkout-api
+      matchers: [service="checkout-api"]
+      group_by: [alertname]       # one incident for each
+      continue: true
+    - receiver: your-default      # without this, it would not hear of them any more
+
+receivers:
+  - name: your-default
+  - name: fieldops-checkout-api
+    webhook_configs:
+      - url: http://localhost:8000/api/v1/alerts
+        http_config:
+          authorization:
+            credentials: fieldops_...
+```
+
+That was tried with Prometheus 2.45 and Alertmanager 0.26. Grafana documents the
+same format for its webhooks, which has not been tried. Anything else can send
+the few fields that `backend/send_alert.py` does.
 
 ---
 
@@ -119,7 +174,7 @@ is what lets you sign in:
 | Role | Email | Password | May |
 |---|---|---|---|
 | Engineer | `engineer@fieldops.dev` | `engineer123` | open, pick up and resolve incidents, and ask questions |
-| Lead | `lead@fieldops.dev` | `lead1234` | also add and change services, and upload guides |
+| Lead | `lead@fieldops.dev` | `lead1234` | also add and change services, upload guides, and connect monitoring |
 | Admin | `admin@fieldops.dev` | `admin123` | also create accounts, through the API |
 
 These are demo accounts for a local database. `seed.py` refuses to run unless
@@ -147,9 +202,10 @@ a day. `ASK_LIMIT_PER_MINUTE` and `ASK_LIMIT_PER_DAY` change that.
 | Embeddings | fastembed / ONNX, `BAAI/bge-small-en-v1.5`, 384 dimensions |
 | Answers | Anthropic or Google Gemini, behind a `Protocol` so either is swappable |
 | Background work | One worker process, with a PostgreSQL table as its queue |
+| Alerts | The webhook format of Prometheus Alertmanager, one hashed key per service |
 | Auth | JWT access + refresh with rotation, bcrypt, three roles |
 | Frontend | React 18, TypeScript strict, Vite, Tailwind v4, React Router 7, TanStack Query |
-| Tests | pytest (463) and Vitest (131) |
+| Tests | pytest (552) and Vitest (165) |
 | CI | GitHub Actions — lint, typecheck, tests, search accuracy, build, migration drift, secret scan |
 | Packaging | Multi-stage Docker, nginx, docker compose |
 
@@ -206,6 +262,7 @@ the reasoning lives:
 | `backend/app/services/rag.py` | The refusal path, and the system/user prompt split as a security boundary |
 | `backend/app/services/incident.py` | One transaction for an incident and its service, and the race that leaves a service "down" with nothing wrong |
 | `backend/tests/test_incidents_api.py` | That race and three others, reproduced on two real connections |
+| `backend/app/services/alert.py` | Why a message is not an event, and what an alert may and may not close |
 | `backend/app/services/guide.py` | Both searches together, and why an answer is built from whole guides |
 | `backend/app/repositories/guide.py` | The two queries, and how a vector index can come back nearly empty although the table is full |
 | `backend/app/services/chunking.py` | Cutting Markdown without cutting a command, and what real guides do to code that expects tidy ones |
@@ -284,8 +341,11 @@ Deliberate, with the reasoning recorded where each shortcut lives. Listed
 because a system whose compromises are undocumented is harder to trust than
 one whose compromises are stated.
 
-- **Alerts do not open incidents yet.** A person does, and nobody is paged:
-  this shows what is wrong to whoever is looking.
+- **Nobody is paged.** An alert opens an incident, and this shows it to whoever
+  is looking. It does not call or message anybody.
+- **An alert that comes and goes opens an incident every time it comes**, unless
+  somebody has picked up the one before. How long it has to last is set where it
+  comes from, with `for:` in the Prometheus rule.
 - **One guide is indexed at a time.** Uploads wait their turn and survive a
   restart. One that was half done when the worker died is marked `failed`
   rather than re-queued: retrying work that died *because of the file* would

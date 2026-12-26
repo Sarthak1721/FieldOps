@@ -2,11 +2,13 @@
 
 import {
   keepPreviousData,
+  skipToken,
   useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query'
 
+import { getIncidentAlerts } from '../alerts/api'
 import { serviceKeys } from '../services/queries'
 import {
   acknowledgeIncident,
@@ -68,6 +70,33 @@ export function useIncident(id: number) {
     // A resolved incident is finished. Asking about it for ever is pointless.
     refetchInterval: (query) =>
       query.state.data?.status === 'resolved' ? false : REFRESH_MS,
+  })
+}
+
+/**
+ * The alerts behind an incident, and the guides that are named after them.
+ *
+ * Only asked for if an alert opened it. They change for as long as it lasts:
+ * another pod joins, or somebody uploads the guide that was missing.
+ *
+ * THE STATE OF THE INCIDENT IS PART OF THE KEY, so a change there brings these up
+ * to date as well. Otherwise the page learns that it closed by itself, stops
+ * asking, and shows an alert below that has been firing ever since.
+ */
+export function useIncidentAlerts(incident: Incident | undefined) {
+  return useQuery({
+    queryKey: incidentKeys.alerts(
+      incident?.id ?? NaN,
+      incident?.status,
+      incident?.alert_stopped_at,
+    ),
+    queryFn:
+      incident?.opened_by === null ? () => getIncidentAlerts(incident.id) : skipToken,
+    ...live,
+    refetchInterval: incident?.status === 'resolved' ? false : REFRESH_MS,
+    // Until the new ones are there, but never those of another incident.
+    placeholderData: (previous, query) =>
+      query?.queryKey[2] === incident?.id ? previous : undefined,
   })
 }
 

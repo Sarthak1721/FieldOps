@@ -8,6 +8,7 @@ application entrypoint — that keeps main.py stable and merge-conflict free.
 from fastapi import APIRouter
 
 from app.api.v1.routes import (
+    alerts,
     ask,
     auth,
     guides,
@@ -32,5 +33,6 @@ api_router.include_router(services.router)
 # so /services/{service_id}/incidents cannot be shadowed by
 # /services/{service_id}.
 api_router.include_router(incidents.router)
+api_router.include_router(alerts.router)
 api_router.include_router(guides.router)
 api_router.include_router(ask.router)

@@ -8,6 +8,7 @@
  */
 
 import { useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 
 import {
   describeError,
@@ -15,7 +16,7 @@ import {
   ErrorState,
   Spinner,
 } from '../../components/Feedback'
-import { formatBytes, validateUploadFile } from './api'
+import { formatBytes, guideLink, validateUploadFile } from './api'
 import { useGuides, useUploadGuide } from './queries'
 import {
   MAX_UPLOAD_BYTES,
@@ -170,7 +171,12 @@ function GuideRow({ guide }: { guide: Guide }) {
         >
           {STATUS_TEXT[guide.status]}
         </span>
-        <span className="font-medium text-slate-800">{guide.title}</span>
+        <Link
+          to={guideLink(guide.id)}
+          className="min-w-0 font-medium break-words text-slate-800 underline underline-offset-2 hover:text-slate-950"
+        >
+          {guide.title}
+        </Link>
         <span className="text-slate-500">{formatBytes(guide.byte_size)}</span>
         {guide.page_count !== null && (
           <span className="text-slate-500">{guide.page_count} pages</span>

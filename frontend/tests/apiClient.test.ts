@@ -202,4 +202,22 @@ describe('token refresh', () => {
     // generate a pointless refresh request per navigation.
     expect(fetchSpy).toHaveBeenCalledTimes(1)
   })
+
+  it('brings a file as it is, also after the token has expired', async () => {
+    setAccessToken('expired')
+    setRefreshToken('refresh-1')
+
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+      if (String(input).includes('/auth/refresh')) {
+        return jsonResponse({ access_token: 'fresh', refresh_token: 'refresh-2' })
+      }
+      const isFresh = new Headers(init?.headers).get('Authorization') === 'Bearer fresh'
+      return isFresh ? new Response('%PDF-1.4') : errorResponse(401, 'unauthenticated')
+    })
+
+    const file = await api.getFile('/guides/3/file')
+
+    // Reading this as JSON would have thrown.
+    expect(await file.text()).toBe('%PDF-1.4')
+  })
 })

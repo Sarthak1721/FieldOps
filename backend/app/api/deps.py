@@ -29,13 +29,16 @@ from app.core.exceptions import (
 )
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.db.session import get_db
+from app.models.alert import AlertKey
 from app.models.user import User, UserRole
+from app.repositories.alert import AlertRepository
 from app.repositories.guide import GuideRepository
 from app.repositories.incident import IncidentRepository
 from app.repositories.service import ServiceRepository
 from app.repositories.token import RevokedTokenRepository
 from app.repositories.user import UserRepository
 from app.schemas.sorting import ServiceSortField, SortOrder
+from app.services.alert import AlertService
 from app.services.auth import AuthService
 from app.services.catalog import ServiceCatalog
 from app.services.embedding import get_embedding_model
@@ -100,6 +103,23 @@ SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 def get_guide_repository(session: DbSession) -> GuideRepository:
     return GuideRepository(session)
+
+
+def get_alert_repository(session: DbSession) -> AlertRepository:
+    return AlertRepository(session)
+
+
+def get_alert_service(
+    repository: Annotated[AlertRepository, Depends(get_alert_repository)],
+    incidents: Annotated[IncidentRepository, Depends(get_incident_repository)],
+    services: Annotated[ServiceRepository, Depends(get_service_repository)],
+    guides: Annotated[GuideRepository, Depends(get_guide_repository)],
+    session: DbSession,
+) -> AlertService:
+    return AlertService(repository, incidents, services, guides, session)
+
+
+AlertServiceDep = Annotated[AlertService, Depends(get_alert_service)]
 
 
 def get_guide_service(
@@ -285,6 +305,25 @@ async def get_current_user(
 
 #: Use this in route signatures: `user: CurrentUser`.
 CurrentUser = Annotated[User, Depends(get_current_user)]
+
+
+async def get_alert_sender(
+    credentials: Annotated[
+        HTTPAuthorizationCredentials | None, Depends(_bearer_scheme)
+    ],
+    alerts: AlertServiceDep,
+) -> AlertKey:
+    """Which service does this monitoring system report on? Or 401.
+
+    Same header as for a person and a completely different thing. A key gets
+    nobody into the rest of the API, and an access token does not get in here.
+    """
+    if credentials is None:
+        raise AuthenticationError("Not authenticated.")
+    return await alerts.identify(credentials.credentials)
+
+
+AlertSender = Annotated[AlertKey, Depends(get_alert_sender)]
 
 
 # ---------------------------------------------------------------------------

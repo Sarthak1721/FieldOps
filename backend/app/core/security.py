@@ -9,6 +9,7 @@ RULE ZERO: never invent your own cryptography. Every function below is a thin
 wrapper around a vetted library. The value we add is using it correctly.
 """
 
+import hashlib
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -95,6 +96,27 @@ def verify_password(password: str, password_hash: str) -> bool:
     except ValueError:
         logger.warning("Malformed password hash encountered during verification")
         return False
+
+
+# ---------------------------------------------------------------------------
+# Keys for programs
+# ---------------------------------------------------------------------------
+
+
+def hash_key(key: str) -> str:
+    """Hash a key that this application made up, to store it and to find it.
+
+    SHA-256 HERE, ALTHOUGH IT IS WRONG FOR PASSWORDS. bcrypt is slow because
+    passwords can be guessed: whoever has the hash tries the ones that people
+    actually pick. Nobody picked this one. It is 256 random bits, and trying
+    them all takes far longer than the universe is old, however fast each try.
+
+    NO SALT EITHER, so the same key always has the same hash. That is what
+    makes it possible to look it up in an index. With bcrypt every message
+    would have to be compared with every key there is, a quarter of a second
+    each.
+    """
+    return hashlib.sha256(key.encode("utf-8")).hexdigest()
 
 
 # ---------------------------------------------------------------------------

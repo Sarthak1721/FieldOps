@@ -20,12 +20,16 @@ from sqlalchemy.pool import NullPool
 from app.api.deps import get_login_limiter, get_question_limiters
 from app.core.config import get_settings
 from app.core.security import hash_password
+from app.db.session import SESSION_OPTIONS
 
 # Import the FACTORY, never app.main. Importing app.main executes
 # `app = create_app()` at module scope, which reads .env before any fixture
 # has run — and that is precisely the leakage this file exists to prevent.
 from app.factory import create_app
 from app.models.user import User, UserRole
+
+# Imported for the fixture, which every test can then ask for by its name.
+from tests.race import world  # noqa: F401
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
 
@@ -234,8 +238,8 @@ async def db_session(test_database: None) -> AsyncIterator[AsyncSession]:
     transaction = await connection.begin()
     session = AsyncSession(
         bind=connection,
-        expire_on_commit=False,
         join_transaction_mode="create_savepoint",
+        **SESSION_OPTIONS,
     )
 
     try:

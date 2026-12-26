@@ -4,6 +4,10 @@ Unlike a service, which just exists, an incident has a LIFE: it is opened,
 somebody picks it up, and it gets resolved. The columns here are that story,
 in order, and answer the four questions every incident review asks: when did
 it start, who took it, when was it over, and what fixed it?
+
+There are TWO WAYS IT CAN BEGIN: somebody notices and opens it, or a monitoring
+system sends an alert. And an alert can also end it, as long as nobody has
+picked it up. See app/services/alert.py.
 """
 
 import enum
@@ -131,10 +135,24 @@ class Incident(Base, TimestampMixin):
     # RESTRICT on people too: deleting a user must not erase the record of
     # what they did. Users are deactivated, never deleted, which is exactly
     # why is_active exists on that table.
-    opened_by_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT", name="fk_incidents_opened_by"),
-        nullable=False,
+    #
+    # NULL if an alert opened it.
+    opened_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_incidents_opened_by")
     )
+
+    # WHICH ALERTS THIS INCIDENT IS ABOUT. NULL if a person opened it.
+    #
+    # A monitoring system says something about the same problem many times, and
+    # gives all of it the same name. That is how the second message finds the
+    # incident that the first one opened. Stored as a hash, because that name
+    # can be of any length and an index entry cannot.
+    alert_group: Mapped[str | None] = mapped_column(String(64))
+
+    # When the last of them stopped. NULL while one is still firing. That is
+    # good news and not the end: whoever is working on it may have restarted
+    # something, and knows better than an alert whether it will last.
+    alert_stopped_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     # --- Acknowledged -------------------------------------------------------
     # NULL until somebody takes it, and it can STAY null: a two-minute fix is
@@ -147,6 +165,7 @@ class Incident(Base, TimestampMixin):
     )
 
     # --- Resolved -----------------------------------------------------------
+    # By nobody, if the alert stopped before anybody had picked it up.
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     resolved_by_id: Mapped[int | None] = mapped_column(
         ForeignKey("users.id", ondelete="RESTRICT", name="fk_incidents_resolved_by")
@@ -179,7 +198,9 @@ class Incident(Base, TimestampMixin):
     # THREE relationships to the same table, so each has to say which foreign
     # key it means. Without foreign_keys SQLAlchemy refuses to guess.
     service: Mapped[Service] = relationship(lazy="raise", back_populates="incidents")
-    opened_by: Mapped[User] = relationship(lazy="raise", foreign_keys=[opened_by_id])
+    opened_by: Mapped[User | None] = relationship(
+        lazy="raise", foreign_keys=[opened_by_id]
+    )
     acknowledged_by: Mapped[User | None] = relationship(
         lazy="raise", foreign_keys=[acknowledged_by_id]
     )
@@ -195,15 +216,28 @@ class Incident(Base, TimestampMixin):
         # import, someone fixing data at a psql prompt. A "resolved" incident
         # that nobody resolved is a lie the reports would happily repeat.
         CheckConstraint(
+            "(opened_by_id IS NULL) <> (alert_group IS NULL)",
+            name="opened_by_person_or_alert",
+        ),
+        CheckConstraint(
             "status <> 'acknowledged' OR "
             "(acknowledged_at IS NOT NULL AND acknowledged_by_id IS NOT NULL)",
             name="acknowledged_has_owner",
         ),
         CheckConstraint(
             "(status = 'resolved') = (resolved_at IS NOT NULL) AND "
-            "(status = 'resolved') = (resolved_by_id IS NOT NULL) AND "
-            "(status = 'resolved') = (resolution IS NOT NULL)",
+            "(status = 'resolved') = (resolution IS NOT NULL) AND "
+            "(status = 'resolved' OR resolved_by_id IS NULL)",
             name="resolved_has_details",
+        ),
+        CheckConstraint(
+            "status <> 'resolved' OR resolved_by_id IS NOT NULL "
+            "OR alert_stopped_at IS NOT NULL",
+            name="resolved_by_person_or_alert",
+        ),
+        CheckConstraint(
+            "alert_stopped_at IS NULL OR alert_group IS NOT NULL",
+            name="only_alerts_stop",
         ),
         # EVERY FOREIGN KEY NEEDS AN INDEX ON THE REFERENCING SIDE, and
         # Postgres does NOT create one for you — it indexes the primary key it
@@ -225,6 +259,20 @@ class Incident(Base, TimestampMixin):
         Index(
             "ix_incidents_unresolved",
             text("opened_at DESC"),
+            postgresql_where=text("status <> 'resolved'"),
+        ),
+        # ONE UNRESOLVED INCIDENT PER GROUP OF ALERTS. Also what a new message
+        # is looked up with.
+        #
+        # AlertService makes sure of it by locking the service. This is what
+        # still holds if somebody changes that code and forgets why: two rows
+        # for one problem are refused, instead of two people being sent after
+        # it. Resolved ones do not count, because a problem may come back.
+        Index(
+            "uq_incidents_unresolved_alert_group",
+            "service_id",
+            "alert_group",
+            unique=True,
             postgresql_where=text("status <> 'resolved'"),
         ),
         Index(None, "opened_by_id"),
