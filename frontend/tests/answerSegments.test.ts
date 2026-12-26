@@ -3,7 +3,7 @@
  *
  * This is the seam where model output becomes UI, and model output is the
  * least trustworthy input in the system — it is prose written over documents
- * anyone with supervisor rights can upload.
+ * anyone with lead rights can upload.
  */
 
 import { describe, expect, it } from 'vitest'
@@ -21,10 +21,10 @@ const text = (segments: ReturnType<typeof splitAnswer>) =>
 
 describe('splitAnswer', () => {
   it('splits text around known markers', () => {
-    const segments = splitAnswer('Stop the drive [1]. Usually lubrication [2].', new Set([1, 2]))
+    const segments = splitAnswer('Roll it back [1]. Usually a bad deploy [2].', new Set([1, 2]))
 
     expect(numbers(segments)).toEqual([1, 2])
-    expect(text(segments)).toBe('Stop the drive . Usually lubrication .')
+    expect(text(segments)).toBe('Roll it back . Usually a bad deploy .')
   })
 
   it('leaves an unknown marker as plain text', () => {
@@ -91,7 +91,7 @@ describe('splitAnswer', () => {
   })
 
   it('returns injected markup as inert text', () => {
-    // Second-order prompt injection: a manual author plants text the model
+    // Second-order prompt injection: a guide author plants text the model
     // later repeats. It comes back as a TEXT segment, which React escapes.
     // The parser's job is to never hand the renderer anything it might be
     // tempted to treat as markup.

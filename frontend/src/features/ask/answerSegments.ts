@@ -4,8 +4,8 @@
  * WHY THIS IS A PURE FUNCTION AND NOT A REGEX INSIDE A COMPONENT
  *
  * It is the seam where model output becomes UI, and model output is the least
- * trustworthy input in the system. The manuals it was written from can be
- * uploaded by anyone with supervisor rights, so the answer text may contain
+ * trustworthy input in the system. The guides it was written from can be
+ * uploaded by anyone with lead rights, so the answer text may contain
  * anything a document author wanted the model to say — that is second-order
  * prompt injection, and it means this string gets the same suspicion as a URL
  * or a form field.
@@ -35,8 +35,8 @@ export type AnswerSegment = TextSegment | CitationSegment
 const MARKER = /\[(\d{1,3})\]/g
 
 /**
- * Turn `"Stop the drive [1]. Usually lubrication [2]."` into alternating
- * text and citation segments.
+ * Turn `"Roll it back [1]. Usually a bad deploy [2]."` into alternating text
+ * and citation segments.
  *
  * `known` is the set of citation numbers the API actually returned. A marker
  * outside it stays as PLAIN TEXT rather than becoming a broken link.

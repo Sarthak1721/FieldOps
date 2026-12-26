@@ -1,9 +1,9 @@
 /**
- * Manual upload and listing, plus two pure functions worth testing.
+ * Guide upload and listing, plus two pure functions worth testing.
  */
 
 import { api, request } from '../../lib/apiClient'
-import { MAX_UPLOAD_BYTES, type Manual } from './types'
+import { MAX_UPLOAD_BYTES, type Guide } from './types'
 
 /**
  * Reject a file before spending twenty megabytes of someone's upstream on it.
@@ -12,9 +12,9 @@ import { MAX_UPLOAD_BYTES, type Manual } from './types'
  * to `require_role`. The backend checks the size WHILE STREAMING, stopping 64KB
  * past the limit rather than after the whole body is resident, and it verifies
  * the content rather than trusting the name. Anyone can rename `payload.exe`
- * to `manual.pdf`, and anyone can skip this function entirely by using curl.
+ * to `guide.pdf`, and anyone can skip this function entirely by using curl.
  *
- * It exists because a technician on a site connection should learn about a
+ * It exists because an engineer on a slow connection should learn about a
  * 40MB file in a millisecond rather than after a four-minute upload that ends
  * in a 413. That is worth a function; it is not worth confusing with security.
  */
@@ -77,24 +77,24 @@ export function formatBytes(bytes: number): string {
  * well. The API client special-cases FormData for exactly this reason; the
  * failure is a 422 that looks like a validation bug and is a transport one.
  */
-export function uploadManual(
-  assetId: number,
+export function uploadGuide(
+  serviceId: number,
   file: File,
   title?: string,
-): Promise<Manual> {
+): Promise<Guide> {
   const body = new FormData()
   body.append('file', file)
   if (title && title.trim() !== '') {
     body.append('title', title.trim())
   }
 
-  return request<Manual>(`/assets/${assetId}/manuals`, { method: 'POST', body })
+  return request<Guide>(`/services/${serviceId}/guides`, { method: 'POST', body })
 }
 
-export function listManuals(assetId: number): Promise<Manual[]> {
-  return api.get<Manual[]>(`/assets/${assetId}/manuals`)
+export function listGuides(serviceId: number): Promise<Guide[]> {
+  return api.get<Guide[]>(`/services/${serviceId}/guides`)
 }
 
-export function getManual(manualId: number): Promise<Manual> {
-  return api.get<Manual>(`/manuals/${manualId}`)
+export function getGuide(guideId: number): Promise<Guide> {
+  return api.get<Guide>(`/guides/${guideId}`)
 }

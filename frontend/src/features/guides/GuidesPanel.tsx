@@ -1,10 +1,10 @@
 /**
- * Upload manuals for an asset and watch them become searchable.
+ * Upload guides for a service and watch them become searchable.
  *
- * SUPERVISORS AND ADMINS ONLY, and the reason is worth stating: manuals are
- * the evidence base every future answer is grounded in. Anyone who can upload
- * one can influence what the system tells every technician — a higher bar
- * than logging an inspection, which only records what someone saw.
+ * LEADS AND ADMINS ONLY, and the reason is worth stating: guides are the
+ * evidence base every future answer is grounded in. Anyone who can upload one
+ * can influence what the system tells every engineer — a higher bar than
+ * opening an incident, which only records what somebody saw.
  */
 
 import { useRef, useState, type FormEvent } from 'react'
@@ -16,26 +16,26 @@ import {
   Spinner,
 } from '../../components/Feedback'
 import { formatBytes, validateUploadFile } from './api'
-import { useManuals, useUploadManual } from './queries'
-import { MAX_UPLOAD_BYTES, type Manual, type ManualStatus } from './types'
+import { useGuides, useUploadGuide } from './queries'
+import { MAX_UPLOAD_BYTES, type Guide, type GuideStatus } from './types'
 
-const STATUS_TEXT: Record<ManualStatus, string> = {
+const STATUS_TEXT: Record<GuideStatus, string> = {
   pending: 'Queued',
   processing: 'Indexing…',
   ready: 'Searchable',
   failed: 'Failed',
 }
 
-const STATUS_CLASS: Record<ManualStatus, string> = {
+const STATUS_CLASS: Record<GuideStatus, string> = {
   pending: 'bg-slate-100 text-slate-700 ring-slate-500/20',
   processing: 'bg-amber-50 text-amber-800 ring-amber-600/20',
   ready: 'bg-emerald-50 text-emerald-800 ring-emerald-600/20',
   failed: 'bg-red-50 text-red-800 ring-red-600/20',
 }
 
-export function ManualsPanel({ assetId, canUpload }: { assetId: number; canUpload: boolean }) {
-  const manuals = useManuals(assetId)
-  const upload = useUploadManual(assetId)
+export function GuidesPanel({ serviceId, canUpload }: { serviceId: number; canUpload: boolean }) {
+  const guides = useGuides(serviceId)
+  const upload = useUploadGuide(serviceId)
 
   const fileInput = useRef<HTMLInputElement>(null)
   const [title, setTitle] = useState('')
@@ -52,8 +52,8 @@ export function ManualsPanel({ assetId, canUpload }: { assetId: number; canUploa
     }
 
     // Client-side check first, so a 40MB file fails in a millisecond rather
-    // than after four minutes of someone's site connection. The server still
-    // enforces it while streaming — this is a courtesy, not a control.
+    // than after four minutes on hotel wifi. The server still enforces it
+    // while streaming — this is a courtesy, not a control.
     const problem = validateUploadFile(file)
     if (problem) {
       setError(problem)
@@ -71,9 +71,9 @@ export function ManualsPanel({ assetId, canUpload }: { assetId: number; canUploa
 
   return (
     <section className="mt-8">
-      <h2 className="text-sm font-semibold text-slate-900">Manuals</h2>
-      <p className="mt-1 text-xs text-slate-500">
-        Indexed manuals are what the Ask page answers from.
+      <h2 className="text-base font-semibold text-slate-900">Guides</h2>
+      <p className="mt-1 text-sm text-slate-500">
+        How to fix this service when it breaks. The Ask page answers from these.
       </p>
 
       {canUpload && (
@@ -81,11 +81,11 @@ export function ManualsPanel({ assetId, canUpload }: { assetId: number; canUploa
           onSubmit={handleSubmit}
           className="mt-3 rounded-lg border border-slate-200 bg-white p-4"
         >
-          <label htmlFor="manual-file" className="block text-xs font-medium text-slate-600">
+          <label htmlFor="guide-file" className="block text-xs font-medium text-slate-600">
             PDF <span className="text-red-600">*</span>
           </label>
           <input
-            id="manual-file"
+            id="guide-file"
             ref={fileInput}
             type="file"
             // A hint to the file picker, nothing more. It filters the dialog;
@@ -98,16 +98,16 @@ export function ManualsPanel({ assetId, canUpload }: { assetId: number; canUploa
             Up to {formatBytes(MAX_UPLOAD_BYTES)}.
           </p>
 
-          <label htmlFor="manual-title" className="mt-3 block text-xs font-medium text-slate-600">
-            Title <span className="font-normal text-slate-400">(optional)</span>
+          <label htmlFor="guide-title" className="mt-3 block text-xs font-medium text-slate-600">
+            Title <span className="font-normal text-slate-500">(optional)</span>
           </label>
           <input
-            id="manual-title"
+            id="guide-title"
             maxLength={300}
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder="Defaults to the filename"
-            className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
+            className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
           />
 
           {error && (
@@ -121,32 +121,32 @@ export function ManualsPanel({ assetId, canUpload }: { assetId: number; canUploa
             disabled={upload.isPending}
             className="mt-3 rounded bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
           >
-            {upload.isPending ? 'Uploading…' : 'Upload manual'}
+            {upload.isPending ? 'Uploading…' : 'Upload guide'}
           </button>
         </form>
       )}
 
       <div className="mt-4">
-        {manuals.isLoading && <Spinner label="Loading manuals" />}
-        {manuals.isError && (
-          <ErrorState error={manuals.error} onRetry={() => void manuals.refetch()} />
+        {guides.isLoading && <Spinner label="Loading guides" />}
+        {guides.isError && (
+          <ErrorState error={guides.error} onRetry={() => void guides.refetch()} />
         )}
 
-        {manuals.data && manuals.data.length === 0 && (
+        {guides.data && guides.data.length === 0 && (
           <EmptyState
-            title="No manuals uploaded"
+            title="No guides yet"
             hint={
               canUpload
-                ? 'Upload a PDF to make it searchable.'
-                : 'A supervisor needs to upload one.'
+                ? 'Upload a PDF, and questions can be answered from it.'
+                : 'A lead needs to upload one.'
             }
           />
         )}
 
-        {manuals.data && manuals.data.length > 0 && (
+        {guides.data && guides.data.length > 0 && (
           <ul className="divide-y divide-slate-100 rounded-lg border border-slate-200 bg-white">
-            {manuals.data.map((manual) => (
-              <ManualRow key={manual.id} manual={manual} />
+            {guides.data.map((guide) => (
+              <GuideRow key={guide.id} guide={guide} />
             ))}
           </ul>
         )}
@@ -155,39 +155,39 @@ export function ManualsPanel({ assetId, canUpload }: { assetId: number; canUploa
   )
 }
 
-function ManualRow({ manual }: { manual: Manual }) {
+function GuideRow({ guide }: { guide: Guide }) {
   return (
     <li className="px-4 py-3">
       <div className="flex flex-wrap items-center gap-3 text-sm">
         <span
-          className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${STATUS_CLASS[manual.status]}`}
+          className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${STATUS_CLASS[guide.status]}`}
         >
-          {STATUS_TEXT[manual.status]}
+          {STATUS_TEXT[guide.status]}
         </span>
-        <span className="font-medium text-slate-800">{manual.title}</span>
-        <span className="text-slate-500">{formatBytes(manual.byte_size)}</span>
-        {manual.page_count !== null && (
-          <span className="text-slate-500">{manual.page_count} pages</span>
+        <span className="font-medium text-slate-800">{guide.title}</span>
+        <span className="text-slate-500">{formatBytes(guide.byte_size)}</span>
+        {guide.page_count !== null && (
+          <span className="text-slate-500">{guide.page_count} pages</span>
         )}
       </div>
 
-      {/* THE FAILURE MESSAGE IS SHOWN, not swallowed. A manual that silently
+      {/* THE FAILURE MESSAGE IS SHOWN, not swallowed. A guide that silently
           sits at "failed" with no explanation is the worst outcome: the
-          uploader assumes it worked, technicians get "not in the manuals" for
-          questions the manual answers, and nobody connects the two. */}
-      {manual.status === 'failed' && manual.error_message && (
-        <p className="mt-1 text-xs text-red-700">{manual.error_message}</p>
+          uploader assumes it worked, engineers get "not in the guides" for
+          questions the guide answers, and nobody connects the two. */}
+      {guide.status === 'failed' && guide.error_message && (
+        <p className="mt-1 text-xs text-red-700">{guide.error_message}</p>
       )}
 
       {/* Two different waits. "Queued" can also mean that the worker is not
           running, and then no amount of patience helps, so it says what it is
           waiting FOR. */}
-      {manual.status === 'pending' && (
+      {guide.status === 'pending' && (
         <p className="mt-1 text-xs text-slate-500">
           Waiting for the indexing worker to pick it up.
         </p>
       )}
-      {manual.status === 'processing' && (
+      {guide.status === 'processing' && (
         <p className="mt-1 text-xs text-slate-500">
           Not searchable yet — parsing and embedding a long PDF takes a while.
         </p>

@@ -15,15 +15,16 @@
  * everyone's bookmarks. This function is the seam between them.
  */
 
+import { parsePage } from '../../lib/paging'
 import {
-  ASSET_SORT_FIELDS,
-  ASSET_STATUSES,
-  ASSET_TYPES,
+  SERVICE_SORT_FIELDS,
+  SERVICE_STATUSES,
+  SERVICE_TYPES,
   PAGE_SIZE,
-  type AssetListParams,
-  type AssetSortField,
-  type AssetStatus,
-  type AssetType,
+  type ServiceListParams,
+  type ServiceSortField,
+  type ServiceStatus,
+  type ServiceType,
 } from './types'
 
 function inList<T extends string>(
@@ -44,11 +45,8 @@ function inList<T extends string>(
  * table into memory that the client should never even attempt. The backend
  * caps both; the client should not be relying on that.
  */
-export function parseListParams(search: URLSearchParams): AssetListParams {
-  // `Number('abc')` is NaN and `NaN || 1` is 1, which is why the `|| 1` is
-  // there rather than a separate isNaN check. Math.max then handles `?page=0`
-  // and `?page=-5`, both of which would otherwise produce a negative offset.
-  const page = Math.max(1, Number(search.get('page') ?? '1') || 1)
+export function parseListParams(search: URLSearchParams): ServiceListParams {
+  const page = parsePage(search.get('page'))
 
   return {
     // An empty or whitespace-only `q` becomes undefined, not "". The backend
@@ -56,10 +54,10 @@ export function parseListParams(search: URLSearchParams): AssetListParams {
     // 422 while omitting it means "no filter" — and clearing the search box
     // is exactly how a user reaches that state.
     search: search.get('q')?.trim() || undefined,
-    status: inList<AssetStatus>(ASSET_STATUSES, search.get('status')),
-    asset_type: inList<AssetType>(ASSET_TYPES, search.get('type')),
+    status: inList<ServiceStatus>(SERVICE_STATUSES, search.get('status')),
+    service_type: inList<ServiceType>(SERVICE_TYPES, search.get('type')),
     sort_by:
-      inList<AssetSortField>(ASSET_SORT_FIELDS, search.get('sort')) ?? 'created_at',
+      inList<ServiceSortField>(SERVICE_SORT_FIELDS, search.get('sort')) ?? 'created_at',
     sort_order: search.get('order') === 'asc' ? 'asc' : 'desc',
     limit: PAGE_SIZE,
     offset: (page - 1) * PAGE_SIZE,

@@ -1,5 +1,5 @@
 /**
- * The asset register.
+ * Everything that is looked after, and what state it is in.
  *
  * THE ONE DESIGN DECISION THAT SHAPES THIS WHOLE FILE: every piece of view
  * state — search, filters, sort, page — lives in the URL, not in useState.
@@ -7,9 +7,9 @@
  * Four things fall out of that for free, and all four are bugs if you use
  * component state instead:
  *
- *   1. The view is SHAREABLE. "Look at the failed pumps in Building 4" is a
+ *   1. The view is SHAREABLE. "These are the databases that are down" is a
  *      link, not a set of instructions.
- *   2. The BACK BUTTON works. Filter, open an asset, press back — you return
+ *   2. The BACK BUTTON works. Filter, open a service, press back — you return
  *      to the filtered list, not to page one of everything.
  *   3. RELOAD preserves the view. F5 on a filtered table is otherwise a
  *      quiet way to lose someone's work.
@@ -23,33 +23,42 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
-import { CriticalityBadge, StatusBadge } from '../../components/Badge'
+import { StatusBadge } from '../../components/Badge'
 import { EmptyState, ErrorState, Spinner } from '../../components/Feedback'
+import { Pagination } from '../../components/Pagination'
 import { useAuth } from '../auth/AuthContext'
 import { pageFromOffset, parseListParams } from './listParams'
-import { useAssets } from './queries'
+import { useServices } from './queries'
 import {
-  ASSET_SORT_FIELDS,
-  ASSET_STATUSES,
-  ASSET_TYPES,
+  SERVICE_SORT_FIELDS,
+  SERVICE_STATUSES,
+  SERVICE_TYPES,
   PAGE_SIZE,
   humanise,
 } from './types'
 
-export default function AssetListPage() {
+/**
+ * Columns a phone has no room for. They are on the service's own page.
+ *
+ * All five used to be drawn at every width, inside a box that cut off whatever
+ * did not fit, so on a phone the status was simply not there.
+ */
+const WIDE_ONLY = 'hidden sm:table-cell'
+
+export default function ServiceListPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const { user } = useAuth()
   const params = parseListParams(searchParams)
-  const query = useAssets(params)
+  const query = useServices(params)
 
-  const canEdit = user?.role === 'supervisor' || user?.role === 'admin'
+  const canEdit = user?.role === 'lead' || user?.role === 'admin'
   const page = pageFromOffset(params.offset)
 
   /**
    * The search box is the one control that cannot write straight to the URL.
    *
-   * Typing "pump" would otherwise be four navigations and four requests, and
-   * — worse — four history entries, so Back walks backwards through the
+   * Typing "checkout" would otherwise be eight navigations and eight requests,
+   * and — worse — eight history entries, so Back walks backwards through the
    * letters. Local state drives the input; a debounce writes the URL.
    */
   const [draft, setDraft] = useState(params.search ?? '')
@@ -97,29 +106,33 @@ export default function AssetListPage() {
 
   const total = query.data?.total ?? 0
   const lastPage = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  const hasFilters = Boolean(params.search || params.status || params.asset_type)
+  const hasFilters = Boolean(params.search || params.status || params.service_type)
 
   return (
     <div>
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-slate-900">Assets</h1>
+          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+            Services
+          </h1>
           <p className="mt-1 text-sm text-slate-500">
-            {query.isLoading ? 'Loading…' : `${total} asset${total === 1 ? '' : 's'}`}
+            {/* Silent when the request failed. "0 services" is not what that means. */}
+            {query.isLoading && 'Loading…'}
+            {query.data && `${total} service${total === 1 ? '' : 's'}`}
           </p>
         </div>
 
-        {/* ROLE-GATED, AND NOT SECURITY. Hiding this button stops a
-            technician reaching a form that would 403 on submit — a UX
+        {/* ROLE-GATED, AND NOT SECURITY. Hiding this button stops an
+            engineer reaching a form that would 403 on submit — a UX
             improvement. The enforcement is require_role on the backend, and
             a frontend that hides the button while the API allows the POST is
             not protected at all. */}
         {canEdit && (
           <Link
-            to="/assets/new"
+            to="/services/new"
             className="rounded bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800"
           >
-            New asset
+            Add a service
           </Link>
         )}
       </div>
@@ -134,8 +147,8 @@ export default function AssetListPage() {
             type="search"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
-            placeholder="Tag or name"
-            className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
+            placeholder="Name or short name"
+            className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
           />
         </div>
 
@@ -143,36 +156,36 @@ export default function AssetListPage() {
           id="status"
           label="Status"
           value={params.status ?? ''}
-          options={ASSET_STATUSES}
+          options={SERVICE_STATUSES}
           onChange={(v) => setParam('status', v)}
         />
         <Select
           id="type"
           label="Type"
-          value={params.asset_type ?? ''}
-          options={ASSET_TYPES}
+          value={params.service_type ?? ''}
+          options={SERVICE_TYPES}
           onChange={(v) => setParam('type', v)}
         />
         <Select
           id="sort"
           label="Sort by"
           value={params.sort_by ?? 'created_at'}
-          options={ASSET_SORT_FIELDS}
+          options={SERVICE_SORT_FIELDS}
           includeBlank={false}
           onChange={(v) => setParam('sort', v)}
         />
         <button
           type="button"
           onClick={() => setParam('order', params.sort_order === 'asc' ? 'desc' : 'asc')}
-          className="rounded border border-slate-300 px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
-          aria-label={`Sort ${params.sort_order === 'asc' ? 'descending' : 'ascending'}`}
+          className="rounded border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 hover:bg-slate-100"
+          title="Reverse the order"
         >
-          {params.sort_order === 'asc' ? '↑ Asc' : '↓ Desc'}
+          {params.sort_order === 'asc' ? 'Ascending' : 'Descending'}
         </button>
       </div>
 
       <div className="mt-6">
-        {query.isLoading && <Spinner label="Loading assets" />}
+        {query.isLoading && <Spinner label="Loading services" />}
 
         {query.isError && (
           <ErrorState error={query.error} onRetry={() => void query.refetch()} />
@@ -180,49 +193,60 @@ export default function AssetListPage() {
 
         {query.data && query.data.items.length === 0 && (
           <EmptyState
-            title={hasFilters ? 'No assets match these filters' : 'No assets yet'}
+            title={hasFilters ? 'No services match these filters' : 'No services yet'}
             hint={
               hasFilters
                 ? 'Try clearing the search or filters.'
                 : canEdit
-                  ? 'Create the first one to get started.'
-                  : 'A supervisor needs to add one.'
+                  ? 'Add the first one to get started.'
+                  : 'A lead needs to add one.'
             }
           />
         )}
 
         {query.data && query.data.items.length > 0 && (
-          <div className="overflow-hidden rounded-lg border border-slate-200 bg-white">
+          <div className="overflow-x-auto rounded-lg border border-slate-200 bg-white">
             <table className="w-full text-left text-sm">
-              <thead className="border-b border-slate-200 bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+              <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-600">
                 <tr>
-                  <th scope="col" className="px-4 py-2">Tag</th>
-                  <th scope="col" className="px-4 py-2">Name</th>
-                  <th scope="col" className="px-4 py-2">Type</th>
-                  <th scope="col" className="px-4 py-2">Location</th>
-                  <th scope="col" className="px-4 py-2">Status</th>
-                  <th scope="col" className="px-4 py-2">Criticality</th>
+                  <th scope="col" className="px-4 py-2 font-medium">Service</th>
+                  <th scope="col" className="px-4 py-2 font-medium">Status</th>
+                  <th scope="col" className={`px-4 py-2 font-medium ${WIDE_ONLY}`}>Type</th>
+                  <th scope="col" className={`px-4 py-2 font-medium ${WIDE_ONLY}`}>Team</th>
+                  <th scope="col" className={`px-4 py-2 font-medium ${WIDE_ONLY}`}>
+                    Importance
+                  </th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {query.data.items.map((asset) => (
-                  <tr key={asset.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-2 font-medium">
+                {query.data.items.map((service) => (
+                  <tr key={service.id} className="hover:bg-slate-50">
+                    <td className="px-4 py-2.5">
                       <Link
-                        to={`/assets/${asset.id}`}
-                        className="text-slate-900 underline-offset-2 hover:underline"
+                        to={`/services/${service.id}`}
+                        className="font-medium text-slate-900 underline-offset-2 hover:underline"
                       >
-                        {asset.tag}
+                        {service.name}
                       </Link>
+                      <span className="block text-xs text-slate-500">{service.slug}</span>
                     </td>
-                    <td className="px-4 py-2 text-slate-700">{asset.name}</td>
-                    <td className="px-4 py-2 text-slate-500">
-                      {humanise(asset.asset_type)}
+                    <td className="px-4 py-2.5">
+                      <StatusBadge value={service.status} />
+                      {service.unresolved_incidents > 0 && (
+                        <span className="mt-1 block text-xs whitespace-nowrap text-slate-600">
+                          {service.unresolved_incidents} unresolved incident
+                          {service.unresolved_incidents === 1 ? '' : 's'}
+                        </span>
+                      )}
                     </td>
-                    <td className="px-4 py-2 text-slate-500">{asset.location}</td>
-                    <td className="px-4 py-2"><StatusBadge value={asset.status} /></td>
-                    <td className="px-4 py-2">
-                      <CriticalityBadge value={asset.criticality} />
+                    <td className={`px-4 py-2.5 text-slate-600 ${WIDE_ONLY}`}>
+                      {humanise(service.service_type)}
+                    </td>
+                    <td className={`px-4 py-2.5 text-slate-600 ${WIDE_ONLY}`}>
+                      {service.team}
+                    </td>
+                    <td className={`px-4 py-2.5 text-slate-600 ${WIDE_ONLY}`}>
+                      {humanise(service.criticality)}
                     </td>
                   </tr>
                 ))}
@@ -232,31 +256,11 @@ export default function AssetListPage() {
         )}
       </div>
 
-      {lastPage > 1 && (
-        <div className="mt-4 flex items-center justify-between text-sm">
-          <span className="text-slate-500">
-            Page {page} of {lastPage}
-          </span>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              disabled={page <= 1}
-              onClick={() => setParam('page', String(page - 1))}
-              className="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
-            >
-              Previous
-            </button>
-            <button
-              type="button"
-              disabled={page >= lastPage}
-              onClick={() => setParam('page', String(page + 1))}
-              className="rounded border border-slate-300 px-3 py-1 disabled:opacity-40"
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      )}
+      <Pagination
+        page={page}
+        lastPage={lastPage}
+        onChange={(next) => setParam('page', String(next))}
+      />
     </div>
   )
 }
@@ -285,7 +289,7 @@ function Select({
         id={id}
         value={value}
         onChange={(e) => onChange(e.target.value)}
-        className="mt-1 rounded border border-slate-300 px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
+        className="mt-1 rounded border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
       >
         {includeBlank && <option value="">All</option>}
         {options.map((option) => (

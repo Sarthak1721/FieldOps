@@ -1,21 +1,21 @@
-/** Types mirroring the backend's manual schemas. */
+/** Types mirroring the backend's guide schemas. */
 
 /**
  * The ingestion state machine.
  *
  * `pending` and `processing` are the reason the upload endpoint returns 202
  * ACCEPTED rather than 201 CREATED: the row exists, but parsing and embedding
- * a 200-page PDF takes tens of seconds and the manual is not searchable until
+ * a 200-page PDF takes tens of seconds and the guide is not searchable until
  * it is done. 201 would promise a resource that is ready. This field is the
  * client's only way to know when to stop waiting.
  */
-export const MANUAL_STATUSES = ['pending', 'processing', 'ready', 'failed'] as const
-export type ManualStatus = (typeof MANUAL_STATUSES)[number]
+export const GUIDE_STATUSES = ['pending', 'processing', 'ready', 'failed'] as const
+export type GuideStatus = (typeof GUIDE_STATUSES)[number]
 
 /** States from which nothing further will happen without another upload. */
-export const TERMINAL_STATUSES: readonly ManualStatus[] = ['ready', 'failed']
+export const TERMINAL_STATUSES: readonly GuideStatus[] = ['ready', 'failed']
 
-export function isTerminal(status: ManualStatus): boolean {
+export function isTerminal(status: GuideStatus): boolean {
   return TERMINAL_STATUSES.includes(status)
 }
 
@@ -25,14 +25,14 @@ export function isTerminal(status: ManualStatus): boolean {
  * deduplication key — neither is the client's business, and exposing a stored
  * path invites someone to try fetching it directly.
  */
-export interface Manual {
+export interface Guide {
   id: number
-  asset_id: number
+  service_id: number
   title: string
   original_filename: string
   byte_size: number
   page_count: number | null
-  status: ManualStatus
+  status: GuideStatus
   error_message: string | null
   created_at: string
 }

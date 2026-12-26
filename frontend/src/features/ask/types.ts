@@ -12,8 +12,8 @@ export interface Citation {
    * strictly worse than no citation.
    */
   number: number
-  manual_id: number
-  manual_title: string
+  guide_id: number
+  guide_title: string
   page_number: number | null
   excerpt: string
   similarity: number
@@ -25,7 +25,7 @@ export interface AskResponse {
   /**
    * FALSE MEANS THE SYSTEM DECLINED, AND IT ARRIVES AS A 200.
    *
-   * Either no manual passage was relevant enough, or the generated answer
+   * Either no guide passage was relevant enough, or the generated answer
    * cited none and was withheld. The text is a constant from the server, not a
    * generation. That is a success: the system looked, found nothing it could
    * stand behind, and said so.
@@ -43,7 +43,7 @@ export interface AskResponse {
 
 export interface AskRequest {
   question: string
-  asset_id?: number | null
+  service_id?: number | null
 }
 
 /** Matches the backend's Field(min_length=5, max_length=1000). */

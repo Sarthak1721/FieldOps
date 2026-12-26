@@ -1,19 +1,19 @@
 /**
- * Asset API calls, plus the two pure functions worth testing on their own.
+ * Service API calls, plus the two pure functions worth testing on their own.
  *
  * The transport lives in lib/apiClient. This file knows only about URLs and
- * shapes, which is what makes `buildAssetListQuery` and `buildAssetPatch`
+ * shapes, which is what makes `buildServiceListQuery` and `buildServicePatch`
  * testable with no network, no React and no mocks.
  */
 
 import { api } from '../../lib/apiClient'
 import type {
-  Asset,
-  AssetCreate,
-  AssetListParams,
-  AssetPage,
-  AssetStatus,
-  AssetUpdate,
+  Service,
+  ServiceCreate,
+  ServiceListParams,
+  ServicePage,
+  ServiceStatus,
+  ServiceUpdate,
 } from './types'
 
 /**
@@ -29,7 +29,7 @@ import type {
  * more than it looks: this string ends up inside a React Query cache key, and
  * `?a=1&b=2` and `?b=2&a=1` would otherwise be two cache entries for one view.
  */
-export function buildAssetListQuery(params: AssetListParams): string {
+export function buildServiceListQuery(params: ServiceListParams): string {
   const search = new URLSearchParams()
 
   for (const [key, value] of Object.entries(params).sort(([a], [b]) =>
@@ -55,19 +55,19 @@ export function buildAssetListQuery(params: AssetListParams): string {
  *    so an absent key means "leave it alone" and an explicit null means
  *    "clear it". Sending everything makes those two indistinguishable.
  *
- * 2. `AssetUpdate` sets `extra="forbid"` and contains neither `tag` nor
+ * 2. `ServiceUpdate` sets `extra="forbid"` and contains neither `slug` nor
  *    `status`. Posting the form's full contents back is therefore a 422, not
- *    a harmless no-op — tag is physical identity, and status is a state
- *    transition with its own endpoint and its own rules.
+ *    a harmless no-op — the slug is what alerts and scripts call it, and
+ *    status is a state transition with its own endpoint and its own rules.
  *
  * 3. LOST UPDATES. Sending every field means sending values you last read
  *    thirty seconds ago, silently overwriting a colleague's edit to a field
  *    you never touched. A diff can only clobber what you actually changed.
  */
-export function buildAssetPatch(
-  original: Asset,
-  edited: AssetUpdate,
-): AssetUpdate {
+export function buildServicePatch(
+  original: Service,
+  edited: ServiceUpdate,
+): ServiceUpdate {
   const patch: Record<string, unknown> = {}
   const before = original as unknown as Record<string, unknown>
   const after = edited as unknown as Record<string, unknown>
@@ -85,41 +85,41 @@ export function buildAssetPatch(
     }
   }
 
-  return patch as AssetUpdate
+  return patch as ServiceUpdate
 }
 
-export function listAssets(params: AssetListParams): Promise<AssetPage> {
-  return api.get<AssetPage>(`/assets${buildAssetListQuery(params)}`)
+export function listServices(params: ServiceListParams): Promise<ServicePage> {
+  return api.get<ServicePage>(`/services${buildServiceListQuery(params)}`)
 }
 
-export function getAsset(id: number): Promise<Asset> {
-  return api.get<Asset>(`/assets/${id}`)
+export function getService(id: number): Promise<Service> {
+  return api.get<Service>(`/services/${id}`)
 }
 
-export function createAsset(body: AssetCreate): Promise<Asset> {
-  return api.post<Asset>('/assets', body)
+export function createService(body: ServiceCreate): Promise<Service> {
+  return api.post<Service>('/services', body)
 }
 
-export function updateAsset(id: number, body: AssetUpdate): Promise<Asset> {
-  return api.patch<Asset>(`/assets/${id}`, body)
+export function updateService(id: number, body: ServiceUpdate): Promise<Service> {
+  return api.patch<Service>(`/services/${id}`, body)
 }
 
 /**
  * Status is its own endpoint, not a field in the PATCH above.
  *
- * Changing status is a TRANSITION with rules attached — and later with side
- * effects like closing open work orders. Folding it into the generic update
- * would mean re-evaluating all of that on a request that might only be fixing
- * a typo in `notes`.
+ * Changing status is a TRANSITION with rules attached: a service with a
+ * critical incident is not healthy, whatever anyone clicks. Folding it into
+ * the generic update would mean re-checking all of that on a request that might
+ * only be fixing a typo in `notes`.
  */
-export function changeAssetStatus(
+export function changeServiceStatus(
   id: number,
-  status: AssetStatus,
+  status: ServiceStatus,
   reason?: string,
-): Promise<Asset> {
-  return api.patch<Asset>(`/assets/${id}/status`, { status, reason: reason || null })
+): Promise<Service> {
+  return api.patch<Service>(`/services/${id}/status`, { status, reason: reason || null })
 }
 
-export function deleteAsset(id: number): Promise<void> {
-  return api.delete<void>(`/assets/${id}`)
+export function deleteService(id: number): Promise<void> {
+  return api.delete<void>(`/services/${id}`)
 }

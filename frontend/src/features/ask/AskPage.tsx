@@ -1,5 +1,5 @@
 /**
- * Ask a question, get an answer grounded in the uploaded manuals.
+ * Ask a question, get an answer grounded in the uploaded guides.
  *
  * THE MOST IMPORTANT RENDERING DECISION IN THIS PROJECT IS ON THIS PAGE.
  *
@@ -9,16 +9,16 @@
  * and every safeguard behind it is wasted at the last inch: the backend
  * refused to guess, and the UI presented the refusal as though it had not.
  *
- * It also must not look like a FAILURE. Nothing went wrong. "The manuals do
- * not cover this" is a correct, useful answer, and a technician needs to be
- * able to act on it — by uploading the right manual, or by asking someone.
+ * It also must not look like a FAILURE. Nothing went wrong. "The guides do
+ * not cover this" is a correct, useful answer, and an engineer needs to be
+ * able to act on it — by uploading the right guide, or by asking someone.
  */
 
 import { useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 
 import { describeError, Spinner } from '../../components/Feedback'
-import { useAssets } from '../assets/queries'
+import { useServices } from '../services/queries'
 import { useAsk } from './queries'
 import { splitAnswer } from './answerSegments'
 import {
@@ -32,17 +32,22 @@ export default function AskPage() {
   const [searchParams, setSearchParams] = useSearchParams()
   const ask = useAsk()
 
-  const [question, setQuestion] = useState('')
+  // An incident links here with its problem as `?q=`. That only fills in the
+  // box. NOTHING IS SENT until somebody presses Ask: every question costs money
+  // and counts towards a daily limit, and following a link should do neither.
+  const [question, setQuestion] = useState(() =>
+    (searchParams.get('q') ?? '').slice(0, MAX_QUESTION_LENGTH),
+  )
   const [error, setError] = useState<string | null>(null)
 
-  // The asset filter lives in the URL so a narrowed Ask page is shareable in
-  // the same way the asset list is. It is also linkable from an asset page.
-  const assetParam = Number(searchParams.get('asset') ?? '')
-  const assetId = Number.isFinite(assetParam) && assetParam > 0 ? assetParam : null
+  // The service filter lives in the URL so a narrowed Ask page is shareable in
+  // the same way the service list is. It is also linkable from a service page.
+  const serviceParam = Number(searchParams.get('service') ?? '')
+  const serviceId = Number.isFinite(serviceParam) && serviceParam > 0 ? serviceParam : null
 
-  // A big page of assets purely to populate the selector. Fine at this scale;
+  // A big page of services purely to populate the selector. Fine at this scale;
   // it becomes a typeahead the moment a customer has more than a hundred.
-  const assets = useAssets({ limit: 100, sort_by: 'tag', sort_order: 'asc' })
+  const services = useServices({ limit: 100, sort_by: 'slug', sort_order: 'asc' })
 
   const tooShort = question.trim().length < MIN_QUESTION_LENGTH
 
@@ -51,7 +56,7 @@ export default function AskPage() {
     setError(null)
 
     try {
-      await ask.mutateAsync({ question: question.trim(), asset_id: assetId })
+      await ask.mutateAsync({ question: question.trim(), service_id: serviceId })
     } catch (err) {
       setError(describeError(err).message)
     }
@@ -59,9 +64,12 @@ export default function AskPage() {
 
   return (
     <div className="max-w-3xl">
-      <h1 className="text-xl font-semibold text-slate-900">Ask</h1>
+      <h1 className="text-2xl font-semibold tracking-tight text-slate-900">
+        Ask the guides
+      </h1>
       <p className="mt-1 text-sm text-slate-500">
-        Answers come only from manuals uploaded against an asset. Nothing else.
+        Every answer comes from your team&rsquo;s guides and says which page. If they do
+        not cover it, you are told so.
       </p>
 
       <form onSubmit={handleSubmit} className="mt-6">
@@ -74,44 +82,38 @@ export default function AskPage() {
           maxLength={MAX_QUESTION_LENGTH}
           value={question}
           onChange={(e) => setQuestion(e.target.value)}
-          placeholder="Why would the bearing temperature be high on this pump?"
-          className="mt-1 w-full rounded border border-slate-300 px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
+          placeholder="Why does checkout return 502 after a deploy?"
+          className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
         />
 
-        <div className="mt-3 flex flex-wrap items-end gap-3">
-          <div>
-            <label htmlFor="asset" className="block text-xs font-medium text-slate-600">
-              Restrict to an asset
-            </label>
-            <select
-              id="asset"
-              value={assetId ?? ''}
-              onChange={(e) =>
-                setSearchParams((previous) => {
-                  const next = new URLSearchParams(previous)
-                  if (e.target.value === '') next.delete('asset')
-                  else next.set('asset', e.target.value)
-                  return next
-                })
-              }
-              className="mt-1 rounded border border-slate-300 px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
-            >
-              <option value="">All assets</option>
-              {assets.data?.items.map((asset) => (
-                <option key={asset.id} value={asset.id}>
-                  {asset.tag} — {asset.name}
-                </option>
-              ))}
-            </select>
-            {/* STRONGLY RECOMMENDED, and the reason is not performance. A
-                narrower corpus retrieves better passages, and better passages
-                are what make the answer correct. Searching every manual in
-                the plant for a question about one pump is how an answer ends
-                up grounded in the wrong equipment's documentation. */}
-            <p className="mt-1 text-xs text-slate-500">
-              Narrower is better — it is what makes the answer correct.
-            </p>
-          </div>
+        <label
+          htmlFor="service"
+          className="mt-3 block text-xs font-medium text-slate-600"
+        >
+          Which service?
+        </label>
+        <div className="mt-1 flex flex-wrap gap-3">
+          <select
+            id="service"
+            value={serviceId ?? ''}
+            onChange={(e) =>
+              setSearchParams((previous) => {
+                const next = new URLSearchParams(previous)
+                if (e.target.value === '') next.delete('service')
+                else next.set('service', e.target.value)
+                return next
+              })
+            }
+            aria-describedby="service-hint"
+            className="max-w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
+          >
+            <option value="">All services</option>
+            {services.data?.items.map((service) => (
+              <option key={service.id} value={service.id}>
+                {service.name} ({service.slug})
+              </option>
+            ))}
+          </select>
 
           <button
             type="submit"
@@ -121,6 +123,14 @@ export default function AskPage() {
             {ask.isPending ? 'Thinking…' : 'Ask'}
           </button>
         </div>
+        {/* STRONGLY RECOMMENDED, and the reason is not performance. A narrower
+            corpus retrieves better passages, and better passages are what make
+            the answer correct. Searching every guide there is for a question
+            about one database is how an answer ends up grounded in the guide
+            for a different one. */}
+        <p id="service-hint" className="mt-1 text-xs text-slate-500">
+          Choosing one gives better answers.
+        </p>
       </form>
 
       {error && (
@@ -132,7 +142,7 @@ export default function AskPage() {
         </p>
       )}
 
-      {ask.isPending && <Spinner label="Searching the manuals" />}
+      {ask.isPending && <Spinner label="Searching the guides" />}
 
       {ask.data && !ask.isPending && <Answer response={ask.data} />}
     </div>
@@ -149,7 +159,7 @@ function Answer({ response }: { response: AskResponse }) {
         <p className="mt-2 text-sm text-amber-900">{response.answer}</p>
         <p className="mt-3 text-xs text-amber-800">
           {response.retrieved_count === 0
-            ? 'Nothing in the indexed manuals was close enough to this question. Upload the relevant manual, or narrow to the right asset.'
+            ? 'Nothing in the guides was close enough to this question. Try another service, or ask a lead to upload the guide that covers it.'
             : `${response.retrieved_count} passage${
                 response.retrieved_count === 1 ? ' was' : 's were'
               } retrieved, but none could be cited in an answer.`}
@@ -165,7 +175,7 @@ function Answer({ response }: { response: AskResponse }) {
     <div className="mt-6">
       <div className="rounded-lg border border-slate-200 bg-white px-4 py-4">
         {/* Rendered as TEXT. The answer is model output written over
-            documents anyone with supervisor rights can upload — second-order
+            documents anyone with lead rights can upload — second-order
             prompt injection means it may contain anything. React escapes by
             default; the mistake to never make here is dangerouslySetInnerHTML
             because the output "looks like markdown". */}
@@ -206,8 +216,9 @@ function Answer({ response }: { response: AskResponse }) {
       {/* Cost, visible where it is incurred rather than only in a monthly
           invoice. A per-token feature whose cost is invisible at the point of
           use is one nobody can reason about until the bill arrives. */}
-      <p className="mt-4 text-xs text-slate-400">
-        {response.usage.input_tokens} in · {response.usage.output_tokens} out
+      <p className="mt-4 text-xs text-slate-500">
+        Cost: {response.usage.input_tokens} tokens read, {response.usage.output_tokens}{' '}
+        written
       </p>
     </div>
   )
@@ -223,15 +234,14 @@ function CitationCard({ citation }: { citation: Citation }) {
         <span className="rounded bg-slate-900 px-1.5 py-0.5 text-xs font-medium text-white">
           {citation.number}
         </span>
-        <span className="font-medium text-slate-800">{citation.manual_title}</span>
-        {/* THE PAGE NUMBER IS THE FEATURE. "See page 42" is something a
-            technician can walk over and verify; "somewhere in this manual" is
-            a research project. In an industrial setting that difference is a
-            safety property. */}
+        <span className="font-medium text-slate-800">{citation.guide_title}</span>
+        {/* THE PAGE NUMBER IS THE FEATURE. "See page 42" is something an
+            engineer can check before running a command; "somewhere in this
+            guide" is a research project in the middle of an outage. */}
         {citation.page_number !== null && (
           <span className="text-slate-500">page {citation.page_number}</span>
         )}
-        <span className="ml-auto text-xs text-slate-400">
+        <span className="ml-auto text-xs text-slate-500">
           {(citation.similarity * 100).toFixed(0)}% match
         </span>
       </div>

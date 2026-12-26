@@ -9,7 +9,7 @@ import type { AskRequest, AskResponse } from './types'
  * The distinction in TanStack Query is not "does it write" — it is "should
  * this fire on its own". A `useQuery` refetches on mount, on window focus and
  * on reconnect. Each of those would be another LLM call: money spent, and a
- * new answer appearing under a technician who was reading the previous one.
+ * new answer appearing under an engineer who was reading the previous one.
  *
  * Mutations run exactly when you call them. That is the property we need.
  */

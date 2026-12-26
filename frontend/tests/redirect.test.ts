@@ -12,11 +12,11 @@ import { DEFAULT_REDIRECT, safeRedirectPath } from '../src/lib/redirect'
 
 describe('safeRedirectPath', () => {
   it('keeps an ordinary in-app path', () => {
-    expect(safeRedirectPath('/assets/42')).toBe('/assets/42')
+    expect(safeRedirectPath('/services/42')).toBe('/services/42')
   })
 
   it('keeps a path with a query string and hash', () => {
-    expect(safeRedirectPath('/assets?sort=tag#top')).toBe('/assets?sort=tag#top')
+    expect(safeRedirectPath('/services?sort=slug#top')).toBe('/services?sort=slug#top')
   })
 
   it('falls back when there is no destination', () => {
@@ -28,7 +28,7 @@ describe('safeRedirectPath', () => {
     // location.state is typed `any` by the router and comes from history,
     // which anyone can write to via history.pushState. An object here would
     // otherwise reach navigate() and throw somewhere unhelpful.
-    expect(safeRedirectPath({ pathname: '/assets' })).toBe(DEFAULT_REDIRECT)
+    expect(safeRedirectPath({ pathname: '/services' })).toBe(DEFAULT_REDIRECT)
     expect(safeRedirectPath(42)).toBe(DEFAULT_REDIRECT)
   })
 
@@ -73,6 +73,6 @@ describe('safeRedirectPath', () => {
     // Validating one form of a value and then using a different form is the
     // mechanism behind nearly every bypass above. If this returned the raw
     // input, a caller would navigate to something no check ever looked at.
-    expect(safeRedirectPath('/as\tsets/1')).toBe('/assets/1')
+    expect(safeRedirectPath('/ser\tvices/1')).toBe('/services/1')
   })
 })

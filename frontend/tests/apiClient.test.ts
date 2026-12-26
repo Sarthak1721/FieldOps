@@ -33,7 +33,7 @@ describe('request', () => {
     setAccessToken('abc123')
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({ ok: true }))
 
-    await api.get('/assets')
+    await api.get('/services')
 
     const headers = (fetchSpy.mock.calls[0]?.[1]?.headers ?? new Headers()) as Headers
     // Exactly one space after "Bearer", per RFC 6750. Getting the spacing or
@@ -44,7 +44,7 @@ describe('request', () => {
   it('omits the Authorization header when there is no token', async () => {
     const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(jsonResponse({}))
 
-    await api.get('/assets')
+    await api.get('/services')
 
     const headers = (fetchSpy.mock.calls[0]?.[1]?.headers ?? new Headers()) as Headers
     expect(headers.get('Authorization')).toBeNull()
@@ -57,18 +57,18 @@ describe('request', () => {
     // DELETE and logout both return 204. Calling .json() on an empty body
     // throws, so without this branch a successful delete would surface as an
     // error.
-    await expect(api.delete('/assets/1')).resolves.toBeUndefined()
+    await expect(api.delete('/services/1')).resolves.toBeUndefined()
   })
 
   it('throws a typed ApiError carrying the backend error code', async () => {
     setAccessToken('abc')
     vi.spyOn(globalThis, 'fetch').mockResolvedValue(
-      errorResponse(409, 'conflict', 'Tag already exists.'),
+      errorResponse(409, 'conflict', 'Slug already exists.'),
     )
 
     // The code, not the message, is what UI should branch on: messages get
     // reworded and translated, codes are a contract.
-    await expect(api.post('/assets', {})).rejects.toMatchObject({
+    await expect(api.post('/services', {})).rejects.toMatchObject({
       status: 409,
       code: 'conflict',
     })
@@ -82,7 +82,7 @@ describe('request', () => {
       new Response('<html>Bad Gateway</html>', { status: 502 }),
     )
 
-    await expect(api.get('/assets')).rejects.toBeInstanceOf(ApiError)
+    await expect(api.get('/services')).rejects.toBeInstanceOf(ApiError)
   })
 })
 
@@ -103,7 +103,7 @@ describe('token refresh', () => {
       )
       .mockResolvedValueOnce(jsonResponse({ id: 1 }))
 
-    await expect(api.get('/assets/1')).resolves.toEqual({ id: 1 })
+    await expect(api.get('/services/1')).resolves.toEqual({ id: 1 })
 
     expect(fetchSpy).toHaveBeenCalledTimes(3)
     expect(getAccessToken()).toBe('fresh')
@@ -159,7 +159,7 @@ describe('token refresh', () => {
       return errorResponse(401, 'unauthenticated')
     })
 
-    await expect(api.get('/assets')).rejects.toBeInstanceOf(ApiError)
+    await expect(api.get('/services')).rejects.toBeInstanceOf(ApiError)
     // original + refresh + one retry
     expect(fetchSpy).toHaveBeenCalledTimes(3)
   })
@@ -177,7 +177,7 @@ describe('token refresh', () => {
         : errorResponse(401, 'unauthenticated'),
     )
 
-    await expect(api.get('/assets')).rejects.toBeInstanceOf(ApiError)
+    await expect(api.get('/services')).rejects.toBeInstanceOf(ApiError)
 
     // Leaving a dead refresh token would make every future request attempt a
     // refresh that cannot succeed.
@@ -197,7 +197,7 @@ describe('token refresh', () => {
       .spyOn(globalThis, 'fetch')
       .mockResolvedValue(errorResponse(401, 'unauthenticated'))
 
-    await expect(api.get('/assets')).rejects.toBeInstanceOf(ApiError)
+    await expect(api.get('/services')).rejects.toBeInstanceOf(ApiError)
     // One call, not two. A signed-out user hitting a protected route must not
     // generate a pointless refresh request per navigation.
     expect(fetchSpy).toHaveBeenCalledTimes(1)

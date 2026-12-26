@@ -16,7 +16,7 @@
  * entry rather than the URL, so an attacker cannot set it with a crafted
  * link. That is a property of how the route guard happens to pass it RIGHT
  * NOW, and it is exactly the sort of property that changes quietly. The
- * moment anyone adds `/login?next=/assets/4` — a completely reasonable
+ * moment anyone adds `/login?next=/services/4` — a completely reasonable
  * feature, and one Phase 7B will want — the same value becomes
  * attacker-controlled, and every caller silently inherits an open redirect.
  *

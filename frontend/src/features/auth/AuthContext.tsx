@@ -24,7 +24,7 @@ import {
   setRefreshToken,
 } from '../../lib/tokens'
 
-export type UserRole = 'technician' | 'supervisor' | 'admin'
+export type UserRole = 'engineer' | 'lead' | 'admin'
 
 export interface User {
   id: number

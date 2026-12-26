@@ -9,9 +9,9 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { formatBytes, validateUploadFile } from '../src/features/manuals/api'
-import { withUploaded } from '../src/features/manuals/queries'
-import { MAX_UPLOAD_BYTES, type Manual } from '../src/features/manuals/types'
+import { formatBytes, validateUploadFile } from '../src/features/guides/api'
+import { withUploaded } from '../src/features/guides/queries'
+import { MAX_UPLOAD_BYTES, type Guide } from '../src/features/guides/types'
 
 /** A File of a given size without allocating the bytes. */
 function fakeFile(name: string, size: number): File {
@@ -22,13 +22,13 @@ function fakeFile(name: string, size: number): File {
 
 describe('validateUploadFile', () => {
   it('accepts a reasonable PDF', () => {
-    expect(validateUploadFile(fakeFile('manual.pdf', 2_000_000))).toBeNull()
+    expect(validateUploadFile(fakeFile('guide.pdf', 2_000_000))).toBeNull()
   })
 
   it('accepts an uppercase extension', () => {
     // Windows produces these constantly, and rejecting them would look like
     // a broken uploader rather than a rule.
-    expect(validateUploadFile(fakeFile('MANUAL.PDF', 1_000))).toBeNull()
+    expect(validateUploadFile(fakeFile('GUIDE.PDF', 1_000))).toBeNull()
   })
 
   it('rejects a non-PDF', () => {
@@ -38,11 +38,11 @@ describe('validateUploadFile', () => {
   it('rejects an empty file', () => {
     // Usually a failed copy or a stalled sync. It would upload fine and fail
     // during parsing minutes later, with an error pointing at the parser.
-    expect(validateUploadFile(fakeFile('manual.pdf', 0))).toMatch(/empty/i)
+    expect(validateUploadFile(fakeFile('guide.pdf', 0))).toMatch(/empty/i)
   })
 
   it('rejects a file over the limit and says how big it is', () => {
-    const message = validateUploadFile(fakeFile('manual.pdf', 40 * 1024 * 1024))
+    const message = validateUploadFile(fakeFile('guide.pdf', 40 * 1024 * 1024))
 
     expect(message).toContain('40 MB')
     expect(message).toContain('20 MB')
@@ -53,7 +53,7 @@ describe('validateUploadFile', () => {
     // is correct; composing them yielded "That file is 20 MB. The limit is
     // 20 MB." — a sentence that reads as a malfunction. Found by running it,
     // not by reading it, which is the only way this kind ever surfaces.
-    const message = validateUploadFile(fakeFile('manual.pdf', MAX_UPLOAD_BYTES + 1))
+    const message = validateUploadFile(fakeFile('guide.pdf', MAX_UPLOAD_BYTES + 1))
 
     expect(message).toBe('That file is just over the 20 MB limit.')
   })
@@ -63,7 +63,7 @@ describe('validateUploadFile', () => {
     // limit, so a client that rejected at exactly the limit would refuse a
     // file the server would have taken — and the disagreement would only ever
     // show up on one file, once.
-    expect(validateUploadFile(fakeFile('manual.pdf', MAX_UPLOAD_BYTES))).toBeNull()
+    expect(validateUploadFile(fakeFile('guide.pdf', MAX_UPLOAD_BYTES))).toBeNull()
   })
 
   it('does not treat a .pdf inside the name as the extension', () => {
@@ -76,11 +76,11 @@ describe('validateUploadFile', () => {
 })
 
 describe('withUploaded', () => {
-  const manual = (id: number, status: Manual['status']): Manual => ({
+  const guide = (id: number, status: Guide['status']): Guide => ({
     id,
-    asset_id: 1,
-    title: `Manual ${id}`,
-    original_filename: 'manual.pdf',
+    service_id: 1,
+    title: `Guide ${id}`,
+    original_filename: 'guide.pdf',
     byte_size: 1_000,
     page_count: null,
     status,
@@ -88,18 +88,18 @@ describe('withUploaded', () => {
     created_at: '2026-08-10T00:00:00Z',
   })
 
-  it('puts a new manual first', () => {
-    const list = withUploaded([manual(1, 'ready')], manual(2, 'pending'))
+  it('puts a new guide first', () => {
+    const list = withUploaded([guide(1, 'ready')], guide(2, 'pending'))
 
     expect(list.map((m) => m.id)).toEqual([2, 1])
   })
 
-  it('replaces a failed manual that is being retried', () => {
-    // A retry comes back with the SAME id. Prepending it showed one manual as
+  it('replaces a failed guide that is being retried', () => {
+    // A retry comes back with the SAME id. Prepending it showed one guide as
     // both "Queued" and "Failed" until the next poll.
     const list = withUploaded(
-      [manual(2, 'ready'), manual(1, 'failed')],
-      manual(1, 'pending'),
+      [guide(2, 'ready'), guide(1, 'failed')],
+      guide(1, 'pending'),
     )
 
     expect(list.map((m) => [m.id, m.status])).toEqual([
@@ -109,7 +109,7 @@ describe('withUploaded', () => {
   })
 
   it('starts a list when none is cached yet', () => {
-    expect(withUploaded(undefined, manual(1, 'pending'))).toHaveLength(1)
+    expect(withUploaded(undefined, guide(1, 'pending'))).toHaveLength(1)
   })
 })
 
