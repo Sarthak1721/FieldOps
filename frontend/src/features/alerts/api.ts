@@ -1,7 +1,11 @@
-/** Alert keys: the API calls, and what somebody has to do with a new one. */
+/** The alerts of an incident, and the keys that let them in. */
 
 import { api, API_URL } from '../../lib/apiClient'
-import type { AlertKey, NewAlertKey } from './types'
+import type { AlertKey, IncidentAlerts, NewAlertKey } from './types'
+
+export function getIncidentAlerts(incidentId: number): Promise<IncidentAlerts> {
+  return api.get<IncidentAlerts>(`/incidents/${incidentId}/alerts`)
+}
 
 export function getAlertKey(serviceId: number): Promise<AlertKey | null> {
   return api.get<AlertKey | null>(`/services/${serviceId}/alert-key`)

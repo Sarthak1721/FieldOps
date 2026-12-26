@@ -6,7 +6,7 @@
  * when the same thing happens again, and needs the last paragraph.
  */
 
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { Fragment, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useParams } from 'react-router'
 
 import { SeverityBadge, StatusBadge } from '../../components/Badge'
@@ -17,8 +17,11 @@ import {
   Spinner,
 } from '../../components/Feedback'
 import { durationBetween, formatMoment, useNow } from '../../lib/time'
+import { AlertList } from '../alerts/AlertList'
+import type { IncidentAlerts } from '../alerts/types'
+import { guideLink } from '../guides/api'
 import { askLink } from './api'
-import { useAcknowledge, useIncident, useResolve } from './queries'
+import { useAcknowledge, useIncident, useIncidentAlerts, useResolve } from './queries'
 import { MAX_DETAILS_LENGTH, MIN_TITLE_LENGTH, type Incident } from './types'
 
 export default function IncidentDetailPage() {
@@ -26,10 +29,13 @@ export default function IncidentDetailPage() {
   // Number('abc') is NaN, and useIncident sends nothing for NaN.
   const id = Number(incidentId)
   const query = useIncident(id)
+  const alerts = useIncidentAlerts(query.data)
   const now = useNow()
 
   if (!Number.isFinite(id)) return <NotFound />
-  if (query.isLoading) return <Spinner label="Loading incident" />
+  // Both, or the button for the guide would push the others aside just when
+  // somebody reaches for them.
+  if (query.isLoading || alerts.isLoading) return <Spinner label="Loading incident" />
   if (!query.data) {
     return <ErrorState error={query.error} onRetry={() => void query.refetch()} />
   }
@@ -69,7 +75,19 @@ export default function IncidentDetailPage() {
         </p>
       )}
 
-      {!isResolved && <NextSteps incident={incident} />}
+      {!isResolved && <NextSteps incident={incident} guides={alerts.data?.guides ?? []} />}
+
+      {alerts.isError && !alerts.data && (
+        <div className="mt-8">
+          <ErrorState error={alerts.error} onRetry={() => void alerts.refetch()} />
+        </div>
+      )}
+      {alerts.data && (
+        <>
+          <h2 className="mt-8 text-sm font-semibold text-slate-900">Alerts</h2>
+          <AlertList alerts={alerts.data.alerts} total={alerts.data.total} />
+        </>
+      )}
 
       <h2 className="mt-8 text-sm font-semibold text-slate-900">What happened</h2>
       <Timeline incident={incident} />
@@ -79,19 +97,35 @@ export default function IncidentDetailPage() {
   )
 }
 
-function NextSteps({ incident }: { incident: Incident }) {
+const filled =
+  'max-w-full rounded border border-slate-900 bg-slate-900 px-3 py-2 text-sm font-medium break-words text-white hover:bg-slate-800'
+const outlined =
+  'rounded border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50'
+
+function NextSteps({
+  incident,
+  guides,
+}: {
+  incident: Incident
+  guides: IncidentAlerts['guides']
+}) {
   const acknowledge = useAcknowledge(incident.id)
+  const [guide, ...otherGuides] = guides
 
   return (
     <div className="mt-6">
       <div className="flex flex-wrap gap-2">
+        {/* It has the name of the alert, so this is the one that was written for
+            it. Nobody searched, and nothing could have been misunderstood. */}
+        {guide && (
+          <Link to={guideLink(guide.id)} className={filled}>
+            Read the guide: {guide.title}
+          </Link>
+        )}
         {/* THE REASON THE TWO HALVES OF THIS APP BELONG TOGETHER. The incident
             already knows which service it is and what is wrong, so nobody has
             to type either one again while something is down. */}
-        <Link
-          to={askLink(incident)}
-          className="rounded bg-slate-900 px-3 py-2 text-sm font-medium text-white hover:bg-slate-800"
-        >
+        <Link to={askLink(incident)} className={guide ? outlined : filled}>
           Ask the guides what to do
         </Link>
         {incident.status === 'open' && (
@@ -99,12 +133,29 @@ function NextSteps({ incident }: { incident: Incident }) {
             type="button"
             disabled={acknowledge.isPending}
             onClick={() => acknowledge.mutate()}
-            className="rounded border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-50"
+            className={outlined}
           >
             {acknowledge.isPending ? 'Acknowledging…' : 'Acknowledge'}
           </button>
         )}
       </div>
+
+      {otherGuides.length > 0 && (
+        <p className="mt-2 text-sm text-slate-600">
+          Also about this:{' '}
+          {otherGuides.map((other, index) => (
+            <Fragment key={other.id}>
+              {index > 0 && ', '}
+              <Link
+                to={guideLink(other.id)}
+                className="break-words text-slate-800 underline underline-offset-2"
+              >
+                {other.title}
+              </Link>
+            </Fragment>
+          ))}
+        </p>
+      )}
 
       {incident.status === 'open' && (
         <p className="mt-2 text-sm text-slate-500">

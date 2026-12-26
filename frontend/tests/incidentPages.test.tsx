@@ -4,7 +4,17 @@ import { act, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 
-import { CHECKOUT, OUTAGE, page, refusal, renderApp, TAKEN } from './renderApp'
+import {
+  ALERT,
+  ALERTED,
+  alerts,
+  CHECKOUT,
+  OUTAGE,
+  page,
+  refusal,
+  renderApp,
+  TAKEN,
+} from './renderApp'
 
 /** What coming back to the tab does. */
 function comeBackToTheTab() {
@@ -158,7 +168,8 @@ describe('an incident', () => {
 
   it('says so when an alert opened it, and not a person', async () => {
     renderApp('/incidents/7', {
-      'GET /incidents/7': () => [200, { ...OUTAGE, opened_by: null }],
+      'GET /incidents/7': () => [200, ALERTED],
+      'GET /incidents/7/alerts': () => [200, alerts(ALERT)],
     })
 
     expect(await screen.findByText('An alert opened it')).toBeInTheDocument()
@@ -166,7 +177,10 @@ describe('an incident', () => {
 
   it('tells whoever is on it that the alert has stopped', async () => {
     const stopped = { ...TAKEN, opened_by: null, alert_stopped_at: '2026-01-05T04:14:00Z' }
-    renderApp('/incidents/7', { 'GET /incidents/7': () => [200, stopped] })
+    renderApp('/incidents/7', {
+      'GET /incidents/7': () => [200, stopped],
+      'GET /incidents/7/alerts': () => [200, alerts(ALERT)],
+    })
 
     expect(await screen.findByText('The alert stopped')).toHaveTextContent('after 14 min')
     // It is still theirs, and still needs the one sentence that only they know.
@@ -184,7 +198,10 @@ describe('an incident', () => {
       resolved_at: '2026-01-05T04:14:00Z',
       resolution: 'The alert stopped by itself, before anybody picked it up.',
     }
-    renderApp('/incidents/7', { 'GET /incidents/7': () => [200, over] })
+    renderApp('/incidents/7', {
+      'GET /incidents/7': () => [200, over],
+      'GET /incidents/7/alerts': () => [200, alerts(ALERT)],
+    })
 
     expect(await screen.findByText('It closed by itself')).toHaveTextContent('after 14 min')
     // One ending, not two.

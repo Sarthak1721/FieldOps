@@ -14,6 +14,7 @@ import { vi } from 'vitest'
 
 import App from '../src/App'
 import { AuthProvider, type UserRole } from '../src/features/auth/AuthContext'
+import type { Alert, IncidentAlerts } from '../src/features/alerts/types'
 import type { Incident } from '../src/features/incidents/types'
 import type { Service } from '../src/features/services/types'
 import { setAccessToken, setRefreshToken } from '../src/lib/tokens'
@@ -27,7 +28,7 @@ export interface Call {
 
 type Reply = [status: number, body: unknown]
 /** "GET /incidents" -> what to answer. Called on every request, so it can change. */
-type Routes = Record<string, (call: Call) => Reply>
+type Routes = Record<string, (call: Call) => Reply | Promise<Reply>>
 
 export function refusal(status: number, code: string, message: string, details?: unknown): Reply {
   return [status, { error: { code, message, details } }]
@@ -66,7 +67,7 @@ export function renderApp(
     // Named, so that a missing route explains itself instead of showing up as
     // a spinner that never ends.
     if (!route) throw new Error(`no route for ${call.method} ${path}`)
-    return answer(route(call))
+    return answer(await route(call))
   })
 
   const client = new QueryClient({
@@ -123,6 +124,27 @@ export const OUTAGE: Incident = {
   resolved_by: null,
   resolution: null,
   created_at: '2026-01-05T04:00:00Z',
+}
+
+/** The same one, if the monitoring had noticed it first. */
+export const ALERTED: Incident = {
+  ...OUTAGE,
+  title: 'KubePodCrashLooping: Pod is crash looping.',
+  opened_by: null,
+}
+
+export const ALERT: Alert = {
+  id: 21,
+  name: 'KubePodCrashLooping',
+  description: 'Pod shop/checkout-7d9f (app) is in waiting state.',
+  labels: { pod: 'checkout-7d9f', namespace: 'shop' },
+  source_url: 'http://prometheus.example:9090/graph?g0.expr=up',
+  started_at: '2026-01-05T04:00:00Z',
+  ended_at: null,
+}
+
+export function alerts(...found: Alert[]): IncidentAlerts {
+  return { alerts: found, total: found.length, guides: [] }
 }
 
 export const TAKEN: Incident = {

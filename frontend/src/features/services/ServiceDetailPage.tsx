@@ -19,6 +19,7 @@ import {
   Spinner,
 } from '../../components/Feedback'
 import { Pagination } from '../../components/Pagination'
+import { isWebAddress } from '../../lib/links'
 import { AlertsPanel } from '../alerts/AlertsPanel'
 import { useAuth } from '../auth/AuthContext'
 import { GuidesPanel } from '../guides/GuidesPanel'
@@ -125,15 +126,8 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-/**
- * A link, but only for http(s).
- *
- * The API refuses anything else when a service is saved, so this should never
- * matter. It costs one line, and the thing it stops is somebody else's script
- * running in this browser at the first click.
- */
 function WebAddress({ url }: { url: string }) {
-  if (!/^https?:\/\//i.test(url)) return url
+  if (!isWebAddress(url)) return url
 
   return (
     <a
