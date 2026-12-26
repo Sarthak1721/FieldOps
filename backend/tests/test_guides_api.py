@@ -99,11 +99,11 @@ async def test_a_markdown_guide_becomes_searchable(
         "/api/v1/guides/search", json={"query": "how do I roll back?"}
     )
 
-    found = {hit["section"]: hit for hit in response.json()["results"]}
-    assert set(found) == {"Meaning", "Mitigation"}
-    assert found["Mitigation"]["guide_title"] == "CheckoutReturns502"
-    assert found["Mitigation"]["page_number"] is None
-    assert "rollout undo" in found["Mitigation"]["content"]
+    best = response.json()["results"][0]
+    assert best["guide_title"] == "CheckoutReturns502"
+    assert best["section"] == "Mitigation"
+    assert best["page_number"] is None
+    assert "rollout undo" in best["content"]
 
 
 async def test_an_answer_cites_the_section_it_came_from(
@@ -130,3 +130,15 @@ async def test_an_answer_cites_the_section_it_came_from(
     prompt = llm.calls[0]["user"]
     assert 'source="CheckoutReturns502, section Meaning"' in prompt
     assert 'source="CheckoutReturns502, section Mitigation"' in prompt
+
+
+async def test_zero_bytes_in_pasted_output_do_not_matter(
+    checkout: Service, lead_client: AsyncClient
+) -> None:
+    """Postgres cannot take them, and the question goes through Postgres."""
+    response = await lead_client.post(
+        "/api/v1/guides/search", json={"query": "error\u0000\u0000 502"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert response.json()["total"] == 2

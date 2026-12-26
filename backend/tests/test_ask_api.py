@@ -40,8 +40,10 @@ class OneHitRepository(GuideRepository):
     test about giving it back would pass for the wrong reason.
     """
 
-    async def search(self, *args: object, **kwargs: object) -> list[SearchHit]:
-        await super().search(*args, **kwargs)
+    async def search_by_meaning(
+        self, *args: object, **kwargs: object
+    ) -> list[SearchHit]:
+        await super().search_by_meaning(*args, **kwargs)
         return [make_hit()]
 
 
@@ -182,8 +184,11 @@ async def test_no_database_connection_is_held_while_the_model_replies(
     in_use: dict[str, int] = {}
 
     class WatchingRepository(OneHitRepository):
-        async def search(self, *args: object, **kwargs: object) -> list[SearchHit]:
-            hits = await super().search(*args, **kwargs)
+        async def search_by_words(
+            self, *args: object, **kwargs: object
+        ) -> list[SearchHit]:
+            """The last thing that is read from the database."""
+            hits = await super().search_by_words(*args, **kwargs)
             in_use["after the search"] = engine.pool.checkedout()
             return hits
 

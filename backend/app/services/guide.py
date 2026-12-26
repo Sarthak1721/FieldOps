@@ -21,6 +21,8 @@ from app.repositories.guide import GuideRepository, SearchHit
 from app.repositories.service import ServiceRepository
 from app.services.chunking import Chunk, split_markdown, split_pages
 from app.services.embedding import EmbeddingModel
+from app.services.ranking import merge_rankings
+from app.services.search_text import both_spellings, piece_name, spell_out
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,11 @@ PDF_MAGIC = b"%PDF-"
 #: Names that say a file is meant to be read as Markdown. Plain text is valid
 #: Markdown without any headings.
 MARKDOWN_EXTENSIONS = (".md", ".markdown", ".txt")
+
+#: How many chunks each of the two searches hands in before they are merged.
+#: More than anybody asks for, so that a chunk which one search puts first and
+#: the other twentieth is still known to both.
+CANDIDATES = 30
 
 
 def recognise(filename: str, content: bytes) -> str:
@@ -63,7 +70,6 @@ def recognise(filename: str, content: bytes) -> str:
     raise BusinessRuleError(
         "This file is not plain text. If it is, save it as UTF-8 and try again."
     )
-
 
 
 def storable(text: str) -> str:
@@ -243,6 +249,7 @@ class GuideService:
 
         try:
             chunks, page_count = self._cut(guide)
+            names = [piece_name(guide.title, chunk.section) for chunk in chunks]
 
             # ONE batched call, not one per chunk. Model inference has a large
             # fixed cost per invocation and a small marginal cost per item.
@@ -250,7 +257,10 @@ class GuideService:
             # would seize the event loop for the whole batch, and even the
             # worker needs its loop: a request to stop arrives there.
             vectors = await self._embeddings.aembed_documents(
-                [chunk.content for chunk in chunks]
+                [
+                    f"{spell_out(name)}\n\n{chunk.content}"
+                    for name, chunk in zip(names, chunks, strict=True)
+                ]
             )
 
             self._repository.add_chunks(
@@ -262,9 +272,12 @@ class GuideService:
                         page_number=chunk.page_number,
                         section=chunk.section,
                         content=chunk.content,
+                        heading=both_spellings(name),
                         embedding=vector,
                     )
-                    for chunk, vector in zip(chunks, vectors, strict=True)
+                    for name, chunk, vector in zip(
+                        names, chunks, vectors, strict=True
+                    )
                 ]
             )
 
@@ -355,36 +368,57 @@ class GuideService:
         *,
         service_id: int | None = None,
         limit: int = 5,
-        min_similarity: float = 0.6,
+        min_similarity: float | None = None,
     ) -> list[SearchHit]:
-        """Semantic search over indexed guides.
+        """The pieces of the guides that fit a question, best first.
 
-        The query goes through the SAME embedding model as the documents.
-        That is not an implementation detail — vectors from different models
-        occupy different spaces, and the distance between them is meaningless
-        rather than merely inaccurate. Change the model and every stored
-        vector must be regenerated.
+        SEARCHED TWICE, because the two ways fail on different questions.
+
+            by meaning  finds the guide that says the same in other words.
+                        Is vague about names, codes and error messages.
+            by words    finds "nf_conntrack: table full" at once, because only
+                        one guide says "conntrack". Finds nothing when the
+                        question uses other words than the guide.
+
+        THE QUESTION GOES THROUGH THE SAME STEPS AS THE GUIDES. The same model:
+        vectors from different models occupy different spaces, and the distance
+        between them is meaningless rather than merely inaccurate. And the same
+        spelling out of names, or KubePodCrashLooping in a question would not
+        look like the guide of that name.
 
         `min_similarity` exists because a nearest-neighbour search ALWAYS
         returns neighbours. Ask a database guide about tax law and you get the
         five least-irrelevant paragraphs, with no signal that they are
-        useless. A floor turns that into an honest empty result — which
-        matters enormously in Phase 6B, where these chunks become an LLM's
-        entire evidence base. Feeding it irrelevant context is how you get a
-        confident, well-cited, wrong answer.
+        useless. A floor turns that into an honest empty result, which matters
+        most when an LLM is about to use them as its entire evidence. Unless
+        told otherwise, it is RAG_MIN_SIMILARITY.
+
+        IT APPLIES TO BOTH SEARCHES. A question about tax law shares words like
+        "how" and "limit" with any guide, so having found a word is no proof of
+        being relevant. The search by words may change the order. It may never
+        let something in.
         """
         if service_id is not None:
             service = await self._services.get_by_id(service_id)
             if service is None:
                 raise NotFoundError("Service", service_id)
 
-        vector = await self._embeddings.aembed_query(query)
-        return await self._repository.search(
-            vector,
-            service_id=service_id,
-            limit=limit,
-            min_similarity=min_similarity,
+        # Program output that somebody pasted can contain zero bytes. They mean
+        # nothing in a question, and Postgres refuses any text that has one.
+        query = query.replace("\0", " ")
+
+        vector = await self._embeddings.aembed_query(spell_out(query))
+        by_meaning = await self._repository.search_by_meaning(
+            vector, service_id=service_id, limit=CANDIDATES
         )
+        by_words = await self._repository.search_by_words(
+            both_spellings(query), vector, service_id=service_id, limit=CANDIDATES
+        )
+
+        if min_similarity is None:
+            min_similarity = self._settings.RAG_MIN_SIMILARITY
+        hits = merge_rankings(by_meaning, by_words)
+        return [hit for hit in hits if hit.similarity >= min_similarity][:limit]
 
     async def release_connection(self) -> None:
         """Give this request's database connection back to the pool.

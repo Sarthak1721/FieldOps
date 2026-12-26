@@ -1,4 +1,4 @@
-"""Guide upload and semantic search."""
+"""Guide upload and search."""
 
 from typing import Annotated
 
@@ -135,7 +135,7 @@ async def get_guide(
     "/guides/search",
     response_model=SearchResponse,
     status_code=status.HTTP_200_OK,
-    summary="Semantic search over indexed guides",
+    summary="Search the indexed guides",
     responses={404: {"description": "No such service."}},
 )
 async def search_guides(
@@ -143,18 +143,18 @@ async def search_guides(
     guides: GuideServiceDep,
     _user: AnyAuthenticatedUser,
 ) -> SearchResponse:
-    """Find passages by MEANING rather than by keyword.
+    """Find passages by MEANING and by WORDS at the same time.
 
-    "the pod keeps restarting" retrieves a paragraph about containers in a
-    crash loop even though the two share almost no words — that is what the
-    embedding buys you over `LIKE '%restarting%'`.
+    "the pod keeps restarting" finds a paragraph about containers in a crash
+    loop, although the two share almost no words. And an error message copied
+    from a log finds the one guide that mentions it.
 
     Any authenticated user may search: reading documentation is the core
     thing an engineer needs the system for.
 
     A POST despite being a read, because the query can be long, can need
-    escaping, and — once Phase 6B feeds it to an LLM — should not be sitting
-    in every proxy access log between here and the client.
+    escaping, and should not be sitting in every proxy access log between here
+    and the client.
     """
     hits = await guides.search(
         payload.query,

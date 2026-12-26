@@ -1,9 +1,10 @@
-"""Guide and chunk data access — including the vector similarity search."""
+"""Guide and chunk data access, including the two searches."""
 
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import ColumnElement, Select, cast, func, select, text, update
+from sqlalchemy.dialects.postgresql import TSQUERY
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.guide import Guide, GuideChunk, GuideStatus
@@ -151,15 +152,14 @@ class GuideRepository:
         )
         return bool(result.rowcount)
 
-    # --- The search ---------------------------------------------------------
+    # --- The two searches ---------------------------------------------------
 
-    async def search(
+    async def search_by_meaning(
         self,
         embedding: list[float],
         *,
         service_id: int | None = None,
-        limit: int = 5,
-        min_similarity: float = 0.0,
+        limit: int,
     ) -> list[SearchHit]:
         """Nearest chunks to a query vector, most similar first.
 
@@ -176,17 +176,99 @@ class GuideRepository:
         skips the index and falls back to a sequential scan. Fast in
         development with 50 rows; catastrophic in production. Index operator
         class and query operator must agree.
-
-        The join to Guide is deliberate — the title is needed for a citation,
-        and one join beats fetching titles per hit afterwards, which would be
-        a small N+1.
         """
         distance = GuideChunk.embedding.cosine_distance(embedding)
 
+        # AN INDEX CAN COME BACK EMPTY-HANDED ALTHOUGH THE TABLE IS FULL.
+        #
+        # It picks the 40 nearest chunks of everything there is, and only then
+        # are the ones dropped that _searchable does not allow. With 20,000
+        # chunks in fifty services, asking for the best five of ONE service
+        # returned two, one or none, and /ask said the guides did not cover it.
+        if service_id is not None:
+            # So inside one service the index is not used. There are a few
+            # hundred chunks at most, comparing with all of them takes a few
+            # milliseconds, and nothing gets missed. "+ 0" is what tells the
+            # planner: an index can only sort by the exact expression that it
+            # was built for.
+            nearest_first = distance + 0
+        else:
+            # Across all services the index is needed, but it has to keep
+            # looking until there are enough. LOCAL means until the end of this
+            # transaction, so it does not leak to whoever gets the connection
+            # next. Needs pgvector 0.8.
+            await self._session.execute(
+                text("SET LOCAL hnsw.iterative_scan = strict_order")
+            )
+            # ORDER BY the distance expression, then LIMIT. This shape is what
+            # lets the planner use the HNSW index — an approximate index can
+            # only answer "nearest k", so it needs both the ordering and the
+            # limit.
+            nearest_first = distance
+
+        return await self._hits(
+            self._searchable(distance, service_id)
+            .order_by(nearest_first)
+            .limit(limit)
+        )
+
+    async def search_by_words(
+        self,
+        words: str,
+        embedding: list[float],
+        *,
+        service_id: int | None = None,
+        limit: int,
+    ) -> list[SearchHit]:
+        """Chunks that contain words from the question, best match first.
+
+        EVERY WORD COUNTS AND NO WORD IS REQUIRED. The usual plainto_tsquery
+        joins them with AND, and no paragraph contains every single word of
+        "why does my pod keep crashing since the update". Joined with OR, a
+        chunk with more of them, and more often, ranks higher.
+
+        The words come out of to_tsvector, the same function that indexed the
+        text, so both sides are stemmed and stripped of "the" and "my" alike.
+        quote_literal is what makes it safe to build a query out of them.
+
+        `embedding` does not influence the order. It is only here because the
+        caller needs to know how similar in MEANING each of these is.
+        """
+        found = func.unnest(func.to_tsvector("english", words)).table_valued(
+            "lexeme", "positions", "weights"
+        )
+        any_of_them = select(
+            cast(
+                func.string_agg(func.quote_literal(found.c.lexeme), " | "), TSQUERY
+            )
+        ).scalar_subquery()
+
+        # 1 = divide by the logarithm of the length. Without it a long chunk
+        # wins by having room for more words.
+        rank = func.ts_rank(GuideChunk.search_vector, any_of_them, 1)
+
+        return await self._hits(
+            self._searchable(
+                GuideChunk.embedding.cosine_distance(embedding), service_id
+            )
+            .where(GuideChunk.search_vector.op("@@")(any_of_them))
+            .order_by(rank.desc(), GuideChunk.id)
+            .limit(limit)
+        )
+
+    @staticmethod
+    def _searchable(distance: ColumnElement, service_id: int | None) -> Select:
+        """Every chunk that may be shown to somebody, before any searching.
+
+        ONE PLACE FOR THESE RULES, because both searches need the same ones. A
+        chunk that one of them hides and the other finds is not hidden.
+        """
         stmt = (
             select(
                 GuideChunk.id,
                 GuideChunk.guide_id,
+                # Joined rather than fetched per hit afterwards, which would be
+                # a small N+1. A citation needs the title.
                 Guide.title,
                 GuideChunk.page_number,
                 GuideChunk.section,
@@ -218,40 +300,10 @@ class GuideRepository:
             # Filters on the DENORMALISED column, so no extra join is needed
             # to narrow before the vector comparison.
             stmt = stmt.where(GuideChunk.service_id == service_id)
+        return stmt
 
-        # AN INDEX CAN COME BACK EMPTY-HANDED ALTHOUGH THE TABLE IS FULL.
-        #
-        # It picks the 40 nearest chunks of everything there is, and only then
-        # are the ones dropped that the conditions above do not allow. With
-        # 20,000 chunks in fifty services, asking for the best five of ONE
-        # service returned two, one or none, and /ask said the guides did not
-        # cover it.
-        if service_id is not None:
-            # So inside one service the index is not used. There are a few
-            # hundred chunks at most, comparing with all of them takes a few
-            # milliseconds, and nothing gets missed. "+ 0" is what tells the
-            # planner: an index can only sort by the exact expression that it
-            # was built for.
-            nearest_first = distance + 0
-        else:
-            # Across all services the index is needed, but it has to keep
-            # looking until there are enough. LOCAL means until the end of this
-            # transaction, so it does not leak to whoever gets the connection
-            # next. Needs pgvector 0.8.
-            await self._session.execute(
-                text("SET LOCAL hnsw.iterative_scan = strict_order")
-            )
-            # ORDER BY the distance expression, then LIMIT. This shape is what
-            # lets the planner use the HNSW index — an approximate index can
-            # only answer "nearest k", so it needs both the ordering and the
-            # limit.
-            nearest_first = distance
-
-        stmt = stmt.order_by(nearest_first).limit(limit)
-
-        rows = (await self._session.execute(stmt)).all()
-
-        hits = [
+    async def _hits(self, stmt: Select) -> list[SearchHit]:
+        return [
             SearchHit(
                 chunk_id=row.id,
                 guide_id=row.guide_id,
@@ -259,15 +311,7 @@ class GuideRepository:
                 page_number=row.page_number,
                 section=row.section,
                 content=row.content,
-                similarity=1.0 - float(row.distance),
+                similarity=1.0 - row.distance,
             )
-            for row in rows
+            for row in await self._session.execute(stmt)
         ]
-
-        # Threshold applied in Python, AFTER the limit, on purpose.
-        #
-        # Putting it in the WHERE clause would stop the index being usable:
-        # HNSW answers "the nearest k", not "everything within a radius", so a
-        # distance predicate forces a scan. Fetch k, then discard the weak
-        # ones — k is small, so the filtering is free.
-        return [hit for hit in hits if hit.similarity >= min_similarity]

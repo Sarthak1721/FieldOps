@@ -6,11 +6,12 @@ Software teams usually call these runbooks.
 TWO TABLES, and the split is the whole design:
 
   guides        one row per uploaded file. Metadata, status, the file path.
-  guide_chunks  many rows per guide. A slice of text plus its VECTOR.
+  guide_chunks  many rows per guide. A slice of text plus what is needed to
+                find it, by meaning and by words.
 
-You retrieve CHUNKS, never whole documents. A 200-page guide is far too
-large to hand an LLM, and the answer to "why is the queue not draining" lives
-in one paragraph. Splitting is what makes retrieval possible.
+You search CHUNKS, never whole documents. The answer to "why is the queue not
+draining" lives in one paragraph, and a 200-page guide searched as one text
+matches every question a little and none of them well.
 """
 
 import enum
@@ -19,6 +20,7 @@ from datetime import datetime
 from pgvector.sqlalchemy import Vector
 from sqlalchemy import (
     BigInteger,
+    Computed,
     DateTime,
     Enum,
     ForeignKey,
@@ -28,6 +30,7 @@ from sqlalchemy import (
     Text,
     text,
 )
+from sqlalchemy.dialects.postgresql import TSVECTOR
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.config import get_settings
@@ -36,6 +39,13 @@ from app.db.base import Base, TimestampMixin
 #: Read once at import. The column type has to be a fixed size — Postgres
 #: needs to know the dimension to build an index on it.
 _DIMENSIONS = get_settings().EMBEDDING_DIMENSIONS
+
+#: How Postgres turns a chunk into words. The casts are how it writes this
+#: expression down itself; without them `alembic check` sees a difference.
+_WORDS = """
+    setweight(to_tsvector('english'::regconfig, heading), 'A'::"char") ||
+    setweight(to_tsvector('english'::regconfig, content), 'B'::"char")
+"""
 
 
 class GuideStatus(str, enum.Enum):
@@ -184,6 +194,11 @@ class GuideChunk(Base):
     # model answers from, and what a citation quotes.
     content: Mapped[str] = mapped_column(Text, nullable=False)
 
+    # The name of the guide and the section, as written and spelled out. ONLY
+    # FOR SEARCHING; see app/services/search_text.py. It repeats the title
+    # because a generated column can only read its own row.
+    heading: Mapped[str] = mapped_column(Text, nullable=False)
+
     # THE VECTOR. 384 floats describing what this text MEANS.
     #
     # Two chunks about running out of memory land near each other in this space
@@ -196,6 +211,26 @@ class GuideChunk(Base):
     embedding: Mapped[list[float]] = mapped_column(
         Vector(_DIMENSIONS), nullable=False
     )
+
+    # THE WORDS. The same text as a list of word stems with their positions, so
+    # "restarting" and "restarts" both become 'restart'. Words from the heading
+    # are marked A and count for more than the B of the text below it.
+    #
+    # GENERATED: Postgres fills this in itself, on every insert, so there is no
+    # code path that could forget it or get it wrong.
+    #
+    # Both kinds of search are needed because they fail on different questions.
+    # Meaning misses an exact name or error code it has never seen; words miss
+    # a question that describes the problem in other words.
+    search_vector: Mapped[str] = mapped_column(
+        TSVECTOR,
+        Computed(_WORDS, persisted=True),
+        nullable=False,
+        # Large, and never read by the application: not with the rest of the
+        # row, and (below) not after inserting it either.
+        deferred=True,
+    )
+    __mapper_args__ = {"eager_defaults": False}
 
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=text("now()"), nullable=False
@@ -218,6 +253,9 @@ class GuideChunk(Base):
             postgresql_with={"m": 16, "ef_construction": 64},
             postgresql_ops={"embedding": "vector_cosine_ops"},
         ),
+        # The index in the back of a book: from each word to the chunks that
+        # contain it.
+        Index(None, "search_vector", postgresql_using="gin"),
     )
 
     def __repr__(self) -> str:

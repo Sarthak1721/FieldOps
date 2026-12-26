@@ -1,4 +1,4 @@
-"""Tests for the guide repository — the vector search and the recovery.
+"""Tests for the guide repository — the two searches and the recovery.
 
 WHY THIS FILE EXISTS AT ALL, WHICH IS THE POINT OF IT
 
@@ -30,7 +30,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.guide import Guide, GuideChunk, GuideStatus
 from app.models.service import Service, ServiceCriticality, ServiceStatus, ServiceType
 from app.models.user import User, UserRole
-from app.repositories.guide import GuideRepository
+from app.repositories.guide import GuideRepository, SearchHit
 
 pytestmark = pytest.mark.integration
 
@@ -122,6 +122,7 @@ async def seed(
             page_number=1,
             section="Mitigation",
             content=content,
+            heading=guide.title,
             embedding=embedding,
         )
         for index, (content, embedding) in enumerate(
@@ -146,20 +147,35 @@ async def seed(
     return service, guide
 
 
-# --- The search -------------------------------------------------------------
+async def every_way_in(session: AsyncSession) -> dict[str, list[SearchHit]]:
+    """All the queries that hand out a guide's text.
+
+    Together, because a rule that one of them forgets is not a rule. They ask
+    for something that must be found if it may be found at all.
+    """
+    repository = GuideRepository(session)
+    return {
+        "by meaning": await repository.search_by_meaning(vector(0), limit=5),
+        "by words": await repository.search_by_words("disk", vector(0), limit=5),
+    }
 
 
-async def test_finds_a_chunk_by_its_own_vector(db_session: AsyncSession) -> None:
+# --- What may be found ------------------------------------------------------
+
+
+async def test_a_guide_can_be_found_in_every_way(db_session: AsyncSession) -> None:
     """The baseline. If this fails, nothing below means anything."""
-    await seed(db_session, slug="api-1", axis=0)
+    await seed(db_session, slug="api-1")
 
-    hits = await GuideRepository(db_session).search(vector(0), limit=5)
+    found = await every_way_in(db_session)
 
-    assert len(hits) == 1
-    assert hits[0].similarity == pytest.approx(1.0)
-    assert hits[0].guide_title == "api-1 Guide"
-    assert hits[0].page_number == 1
-    assert hits[0].section == "Mitigation"
+    for way, hits in found.items():
+        assert [hit.content for hit in hits] == ["Disk limits."], way
+        assert hits[0].guide_title == "api-1 Guide", way
+        assert hits[0].page_number == 1, way
+        assert hits[0].section == "Mitigation", way
+    assert found["by meaning"][0].similarity == pytest.approx(1.0)
+    assert found["by words"][0].similarity == pytest.approx(1.0)
 
 
 async def test_a_deleted_service_is_not_searchable(db_session: AsyncSession) -> None:
@@ -174,11 +190,11 @@ async def test_a_deleted_service_is_not_searchable(db_session: AsyncSession) -> 
     The control is the test above — the identical setup WITHOUT the delete
     returns a hit, so a failure here cannot be "the seed is broken".
     """
-    await seed(db_session, slug="api-2", axis=0, deleted=True)
+    await seed(db_session, slug="api-2", deleted=True)
 
-    hits = await GuideRepository(db_session).search(vector(0), limit=5)
+    found = await every_way_in(db_session)
 
-    assert hits == [], "a soft-deleted service's guide is still being retrieved"
+    assert found == {"by meaning": [], "by words": []}
 
 
 async def test_deleting_one_service_does_not_hide_another(
@@ -190,12 +206,13 @@ async def test_deleting_one_service_does_not_hide_another(
     above and be catastrophic. Asserting the survivor is what distinguishes
     'filtered correctly' from 'returns nothing'.
     """
-    await seed(db_session, slug="api-3", axis=0, deleted=True)
-    await seed(db_session, slug="api-4", axis=0)
+    await seed(db_session, slug="api-3", deleted=True)
+    await seed(db_session, slug="api-4")
 
-    hits = await GuideRepository(db_session).search(vector(0), limit=5)
+    found = await every_way_in(db_session)
 
-    assert [hit.guide_title for hit in hits] == ["api-4 Guide"]
+    for way, hits in found.items():
+        assert [hit.guide_title for hit in hits] == ["api-4 Guide"], way
 
 
 @pytest.mark.parametrize(
@@ -209,24 +226,29 @@ async def test_only_ready_guides_are_searchable(
     Including it returns partial results that change between requests — an
     answer that is right, then wrong, then right, with nothing in any log.
     """
-    await seed(db_session, slug="api-5", axis=0, status=status)
+    await seed(db_session, slug="api-5", status=status)
 
-    hits = await GuideRepository(db_session).search(vector(0), limit=5)
+    found = await every_way_in(db_session)
 
-    assert hits == []
+    assert found == {"by meaning": [], "by words": []}
 
 
 async def test_service_filter_narrows_to_one_service(db_session: AsyncSession) -> None:
     """Narrowing is not a performance nicety — a smaller corpus retrieves
     better passages, and better passages are what make the answer correct."""
-    _, _ = await seed(db_session, slug="api-6", axis=0)
-    wanted, _ = await seed(db_session, slug="api-7", axis=0)
+    await seed(db_session, slug="api-6")
+    wanted, _ = await seed(db_session, slug="api-7")
+    repository = GuideRepository(db_session)
 
-    hits = await GuideRepository(db_session).search(
+    by_meaning = await repository.search_by_meaning(
         vector(0), service_id=wanted.id, limit=5
     )
+    by_words = await repository.search_by_words(
+        "disk", vector(0), service_id=wanted.id, limit=5
+    )
 
-    assert [hit.guide_title for hit in hits] == ["api-7 Guide"]
+    assert [hit.guide_title for hit in by_meaning] == ["api-7 Guide"]
+    assert [hit.guide_title for hit in by_words] == ["api-7 Guide"]
 
 
 async def force_the_vector_index(session: AsyncSession) -> None:
@@ -266,7 +288,7 @@ async def test_other_services_cannot_crowd_out_the_one_that_was_asked_about(
     )
     await force_the_vector_index(db_session)
 
-    hits = await GuideRepository(db_session).search(
+    hits = await GuideRepository(db_session).search_by_meaning(
         vector(0), service_id=wanted.id, limit=5
     )
 
@@ -293,26 +315,82 @@ async def test_a_deleted_service_cannot_crowd_out_the_others(
     )
     await force_the_vector_index(db_session)
 
-    hits = await GuideRepository(db_session).search(vector(0), limit=5)
+    hits = await GuideRepository(db_session).search_by_meaning(vector(0), limit=5)
 
     assert [hit.content for hit in hits] == ["Alive."] * 5
 
 
-async def test_similarity_floor_discards_weak_matches(
+# --- The search by words ----------------------------------------------------
+
+
+async def test_a_chunk_with_more_of_the_words_ranks_higher(
     db_session: AsyncSession,
 ) -> None:
-    """A nearest-neighbour search always returns neighbours, however
-    irrelevant. The floor is what turns 'no good answer' into an honest empty
-    result rather than a confident wrong one."""
-    await seed(db_session, slug="api-8", axis=7)
+    """And no word is required: neither chunk contains "why" or "today"."""
+    await seed(
+        db_session,
+        slug="api-10",
+        chunks=["The database restarts.", "The database runs out of connections."],
+    )
 
-    # Orthogonal to the stored vector, so similarity is 0.0.
-    repository = GuideRepository(db_session)
+    hits = await GuideRepository(db_session).search_by_words(
+        "why is the database out of connections today?", vector(0), limit=5
+    )
 
-    assert await repository.search(vector(0), min_similarity=0.6) == []
-    # And the control: the same query with no floor DOES return it, proving
-    # the empty result above came from the threshold and not from the setup.
-    assert len(await repository.search(vector(0), min_similarity=0.0)) == 1
+    assert [hit.content for hit in hits] == [
+        "The database runs out of connections.",
+        "The database restarts.",
+    ]
+
+
+async def test_words_match_in_any_grammatical_form(db_session: AsyncSession) -> None:
+    await seed(db_session, slug="api-11", chunks=["Pods that keep crashing."])
+
+    hits = await GuideRepository(db_session).search_by_words(
+        "a pod crashed", vector(0), limit=5
+    )
+
+    assert len(hits) == 1
+
+
+async def test_the_name_of_a_guide_counts_for_more_than_its_text(
+    db_session: AsyncSession,
+) -> None:
+    """Guides mention each other. "See also the guide for etcd" must not beat
+    the guide for etcd."""
+    await seed(db_session, slug="redis", chunks=["See the etcd guide about etcd."])
+    await seed(db_session, slug="etcd", chunks=["Restart one member at a time."])
+
+    hits = await GuideRepository(db_session).search_by_words(
+        "etcd", vector(0), limit=5
+    )
+
+    assert [hit.guide_title for hit in hits] == ["etcd Guide", "redis Guide"]
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "the and of",                          # nothing left after stop words
+        "??? !!!",                             # no words at all
+        "it's 100% \\ full & 'quoted' | (a:b*) <-> !c",
+        "\\'; DROP TABLE users; --",
+        "https://grafana.example.com/d/abc:xyz?a=1&b=2",   # one word, with a colon
+        "\u0915\u094d\u092f\u093e \u6545\u969c \U0001f525",
+    ],
+)
+async def test_a_question_is_never_a_syntax_error(
+    question: str, db_session: AsyncSession
+) -> None:
+    """The query is built from what somebody typed, and in Postgres' query
+    language & | ! ( ) : * and quotes all mean something."""
+    await seed(db_session, slug="api-12")
+
+    hits = await GuideRepository(db_session).search_by_words(
+        question, vector(0), limit=5
+    )
+
+    assert hits == []
 
 
 # --- Recovery ---------------------------------------------------------------
@@ -327,7 +405,7 @@ async def test_interrupted_guides_are_failed_with_a_message(
     assumes it worked, and every question it should answer comes back "not in
     the guides".
     """
-    _, guide = await seed(db_session, slug="api-9", status=GuideStatus.PROCESSING)
+    _, guide = await seed(db_session, slug="api-15", status=GuideStatus.PROCESSING)
     repository = GuideRepository(db_session)
 
     count = await repository.fail_interrupted("Interrupted by a restart.")
