@@ -5,10 +5,12 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import seed
+import send_alert
 from app.core.security import hash_key
 from app.models.alert import AlertKey
-from app.models.user import UserRole
-from tests.conftest import make_client_for_role
+from app.models.user import User, UserRole
+from tests.conftest import auth_header, make_client_for_role
 from tests.test_incidents_api import SERVICES, make_service
 
 pytestmark = pytest.mark.integration
@@ -106,3 +108,52 @@ async def test_a_retired_service_does_not_get_a_key(lead_client: AsyncClient) ->
     response = await lead_client.post(f"{SERVICES}/{service_id}/alert-key")
 
     assert response.status_code == 422
+
+
+# --- The one for the demo ---------------------------------------------------
+
+
+async def seed_key(session: AsyncSession) -> None:
+    somebody = (await session.execute(select(User).limit(1))).scalar_one()
+    await seed.add_alert_key(session, created_by=somebody)
+
+
+async def test_the_demo_script_fits_the_demo_data(
+    lead_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    service_id = await make_service(lead_client, "kubernetes")
+    await seed_key(db_session)
+
+    response = await lead_client.post(
+        "/api/v1/alerts",
+        json=send_alert.message(send_alert.parse([])),
+        headers=auth_header(send_alert.DEMO_KEY),
+    )
+
+    assert response.json()["outcome"] == "opened"
+    incidents = await lead_client.get(f"{SERVICES}/{service_id}/incidents")
+    assert incidents.json()["total"] == 1
+
+
+async def test_loading_the_demo_data_again_leaves_a_real_key_alone(
+    lead_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    """A monitoring system would be locked out, and nobody would know why."""
+    url = f"{SERVICES}/{await make_service(lead_client, 'kubernetes')}/alert-key"
+    key = (await lead_client.post(url)).json()["key"]
+
+    await seed_key(db_session)
+
+    stored = (await db_session.execute(select(AlertKey.key_hash))).scalars().all()
+    assert stored == [hash_key(key)]
+
+
+async def test_a_demo_service_that_was_deleted_gets_no_key(
+    lead_client: AsyncClient, db_session: AsyncSession
+) -> None:
+    service_id = await make_service(lead_client, "kubernetes")
+    await lead_client.delete(f"{SERVICES}/{service_id}")
+
+    await seed_key(db_session)
+
+    assert (await db_session.execute(select(AlertKey))).first() is None

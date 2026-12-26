@@ -19,6 +19,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from send_alert import DEMO_KEY
+
 if TYPE_CHECKING:
     from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -320,6 +322,7 @@ async def main() -> None:
 
         await session.commit()
 
+        await add_alert_key(session, created_by=lead)
         queued = await add_guides(session, uploaded_by=lead)
 
     await dispose_engine()
@@ -333,6 +336,10 @@ async def main() -> None:
         "  Lead:       lead@fieldops.dev / lead1234\n"
         "  Engineer:   engineer@fieldops.dev / engineer123\n"
         "──────────────────────────────────────────────\n"
+        "\n"
+        "  To let something break and watch the incident open by itself:\n"
+        "\n"
+        "  python send_alert.py\n"
     )
     if queued:
         print(
@@ -341,6 +348,39 @@ async def main() -> None:
             "\n"
             "  python -m app.worker\n"
         )
+
+
+async def add_alert_key(session: "AsyncSession", *, created_by: "User") -> None:
+    """Connect the demo cluster to a monitoring system that does not exist.
+
+    send_alert.py plays its part, with a key that anybody can read there. A key
+    that is already in place stays: somebody may have created it to connect a
+    real one.
+    """
+    from sqlalchemy import select
+
+    from app.core.security import hash_key
+    from app.models.alert import AlertKey
+    from app.models.service import Service
+
+    service_id = await session.scalar(
+        select(Service.id).where(
+            Service.slug == "kubernetes", Service.deleted_at.is_(None)
+        )
+    )
+    if service_id is None or await session.get(AlertKey, service_id):
+        logger.info("No demo key for alerts, or one that is already there")
+        return
+
+    session.add(
+        AlertKey(
+            service_id=service_id,
+            key_hash=hash_key(DEMO_KEY),
+            created_by_id=created_by.id,
+        )
+    )
+    await session.commit()
+    logger.info("Created the demo key for alerts")
 
 
 async def add_guides(session: "AsyncSession", *, uploaded_by: "User") -> int:

@@ -16,6 +16,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+import send_alert
 from app.core.exceptions import BusinessRuleError
 from app.models.alert import Alert, AlertKey
 from app.models.guide import Guide, GuideStatus
@@ -770,6 +771,29 @@ async def test_a_group_of_different_alerts_names_the_first(
 
     title = (await monitoring.incident(receipt["incident_id"]))["title"]
     assert title == "KubePodCrashLooping and 2 other alerts"
+
+
+# --- The script that pretends to be one -------------------------------------
+
+
+async def test_the_demo_script_does_what_it_says(monitoring: Monitoring) -> None:
+    async def run(*arguments: str) -> tuple[str, int]:
+        body = send_alert.message(send_alert.parse(arguments))
+        receipt = await monitoring.send(body)
+        assert receipt["outcome"] in send_alert.OUTCOMES
+        return receipt["outcome"], receipt["incident_id"]
+
+    outcome, incident_id = await run()
+
+    assert outcome == "opened"
+    incident = await monitoring.incident(incident_id)
+    assert incident["title"] == "KubePodCrashLooping: Pod is crash looping."
+    assert await run("--label", "pod=b") == ("updated", incident_id)
+    assert await run("--severity", "critical") == ("updated", incident_id)
+    assert await monitoring.service_status() == "down"
+    # All three of them, although this only names the first.
+    assert await run("--stop") == ("closed", incident_id)
+    assert await monitoring.service_status() == "healthy"
 
 
 # --- Nothing is refused for looking odd -------------------------------------
