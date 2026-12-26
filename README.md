@@ -47,19 +47,37 @@ the best five guides, whole  ──▶  the AI  ──▶  an answer that says w
   a block of commands stays together. A PDF has no headings to go by, so it is
   cut by length.
 - **Every piece is searched together with the name of its guide, spelled out.**
-  The guide is called `KubePodCrashLooping`, and nobody types that. "Restart the
-  pod" on its own could be from anywhere.
-- **Two searches, because they fail on different questions.** Meaning finds the
-  guide that says the same thing in other words, and is vague about names, codes
-  and error messages. Words are the other way round. Positions in the two lists
-  are added up, because the scores cannot be compared (Reciprocal Rank Fusion).
+  The guide is called `KubePodCrashLooping`, and people ask about a pod that keeps
+  crashing. "Restart the pod" on its own could be from anywhere.
+- **Two searches, because neither finds everything.** Meaning knows that a guide
+  about clocks answers a question about NTP, although it never says "NTP". Words
+  find an alert whose exact name was typed, all 108 of them. Positions in the two
+  lists are added up, because the scores cannot be compared (Reciprocal Rank
+  Fusion).
 - **Found by the piece, answered from the whole guide.** The question matches
   the section that describes the problem. The fix is in the one below it.
 
-Whether that works is measured, not assumed: `python -m evaluation.run` asks 85
-questions that the guides answer and 30 that they do not, and compares this with
-the simpler search it replaced. CI does it on every pull request, puts the
-numbers on the summary page of the run, and fails if they get worse.
+### How often it finds the right guide
+
+Measured, not assumed. `python -m evaluation.run` asks 85 questions in everyday
+words that the 108 runbooks answer, and counts how often a right one comes up:
+
+| Search | First | In the top 3 | In the top 5 |
+|---|---:|---:|---:|
+| The first version: cut every 1,000 characters, by meaning | 40% | 66% | 73% |
+| Now, only by meaning | 55% | 74% | 81% |
+| Now, only by words | 45% | 64% | 69% |
+| **Now, both together** | **55%** | **74%** | **84%** |
+
+An answer is built from the best five, so the last column is the one that counts.
+
+It also asks 30 questions that no guide answers, from Redis to butter chicken. 17
+are refused without asking the AI, because nothing comes close enough. The other
+13 look enough like something in the guides that only reading them can tell, and
+that is left to the AI. How well it does that is not measured yet.
+
+CI repeats this on every pull request, puts the numbers on the summary page of
+the run, and fails if the last column falls below 80%.
 
 ### What happens to an incident
 
@@ -131,7 +149,7 @@ a day. `ASK_LIMIT_PER_MINUTE` and `ASK_LIMIT_PER_DAY` change that.
 | Background work | One worker process, with a PostgreSQL table as its queue |
 | Auth | JWT access + refresh with rotation, bcrypt, three roles |
 | Frontend | React 18, TypeScript strict, Vite, Tailwind v4, React Router 7, TanStack Query |
-| Tests | pytest (460) and Vitest (131) |
+| Tests | pytest (463) and Vitest (131) |
 | CI | GitHub Actions — lint, typecheck, tests, search accuracy, build, migration drift, secret scan |
 | Packaging | Multi-stage Docker, nginx, docker compose |
 
@@ -282,8 +300,9 @@ one whose compromises are stated.
   the worker, so a fresh container needs network at startup. Baking it into
   the image is an image-size trade-off not yet made.
 - **The questions behind the accuracy numbers were written for that purpose**,
-  before looking at any result, but not collected from people on call. They
-  compare one search with another. They do not promise a success rate.
+  before looking at any result, but not collected from people on call. The
+  settings of the search were chosen with the same ones. So they compare one
+  search with another, and do not promise a success rate.
 - **The guides have to be in English.** Both the embedding model and the
   full-text search are set up for it.
 - **There is no endpoint to delete a guide.**

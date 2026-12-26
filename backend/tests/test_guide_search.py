@@ -125,8 +125,8 @@ async def test_a_question_in_other_words_finds_the_guide(library: Library) -> No
 
 
 async def test_an_exact_error_message_wins(library: Library) -> None:
-    """What the search by words is for. To a model this message is noise, and
-    here it finds another guide slightly closer."""
+    """What the search by words is for. A model can be wrong about a message
+    like this, and here it finds another guide slightly closer."""
     await library.add("Slow", "Writes take long.", Writes=10)
     await library.add("Quota", "Says mvcc: database space exceeded.", mvcc=20)
     library.model.directions["space exceeded"] = 0

@@ -275,14 +275,18 @@ class Settings(BaseSettings):
     RAG_CONTEXT_CHUNKS: int = Field(default=5, ge=1)
 
     # How similar a passage must be before it counts as evidence. When nothing
-    # reaches this, the LLM is never called and the user gets a refusal, so
-    # this one number is what separates "not in the guides" from a guess.
+    # reaches this, the LLM is never called and the user gets a refusal. A
+    # question that never reaches the LLM cannot be answered with a guess.
     #
     # A SERVER SETTING, NOT A REQUEST FIELD. POST /ask used to accept it from
     # the client, so anyone signed in could send 0 and switch the rule off.
     #
-    # It belongs to the embedding model: 0.6 suits bge-small, where unrelated
-    # text still scores around 0.5. Change the model and choose it again.
+    # It belongs to the embedding model, so change the model and choose it
+    # again. For this one, going by the questions in evaluation/: 0.6 refuses 2
+    # of the 85 that the guides answer, and 17 of the 30 that they do not. The
+    # other 13 reach the LLM, which then has to refuse by itself. 0.65 would
+    # leave only 6 of those, but only 63 of the good questions would still find
+    # a right guide, instead of 71.
     RAG_MIN_SIMILARITY: float = Field(default=0.6, ge=0.0, le=1.0)
 
     # How many questions one person may ask. Each is a paid LLM call, so with

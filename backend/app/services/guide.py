@@ -372,13 +372,15 @@ class GuideService:
     ) -> list[SearchHit]:
         """The pieces of the guides that fit a question, best first.
 
-        SEARCHED TWICE, because the two ways fail on different questions.
+        SEARCHED TWICE, because neither way finds everything. Of the 85
+        questions in evaluation/, 55 have a right guide among the best five
+        both ways. The rest:
 
-            by meaning  finds the guide that says the same in other words.
-                        Is vague about names, codes and error messages.
-            by words    finds "nf_conntrack: table full" at once, because only
-                        one guide says "conntrack". Finds nothing when the
-                        question uses other words than the guide.
+            14 only by meaning  "NTP stopped working on a host". The guide is
+                                about clocks and never mentions NTP.
+             4 only by words    "One of our alert rules has a broken
+                                expression". The model prefers other guides.
+            12 not at all
 
         THE QUESTION GOES THROUGH THE SAME STEPS AS THE GUIDES. The same model:
         vectors from different models occupy different spaces, and the distance
