@@ -121,7 +121,7 @@ class IncidentRead(BaseModel):
     service: ServiceSummary
 
     opened_at: datetime
-    opened_by: PersonSummary
+    opened_by: PersonSummary | None = Field(description="Null if an alert opened it.")
     acknowledged_at: datetime | None
     acknowledged_by: PersonSummary | None
     resolved_at: datetime | None

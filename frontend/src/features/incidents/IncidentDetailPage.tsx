@@ -125,7 +125,12 @@ function Timeline({ incident }: { incident: Incident }) {
 
   return (
     <ol className="mt-3 border-l-2 border-slate-200 text-sm">
-      <Step at={opened_at} what={`${incident.opened_by.full_name} opened it`} />
+      <Step
+        at={opened_at}
+        what={
+          incident.opened_by ? `${incident.opened_by.full_name} opened it` : 'An alert opened it'
+        }
+      />
       {acknowledged_at && (
         <Step
           at={acknowledged_at}

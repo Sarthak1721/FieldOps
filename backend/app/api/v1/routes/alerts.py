@@ -1,15 +1,52 @@
-"""Alerts: the key that lets a monitoring system report on a service."""
+"""Alerts: where a monitoring system reports, and the key it needs for that."""
 
 from typing import Annotated
 
 from fastapi import APIRouter, Path, Response, status
 
-from app.api.deps import AlertServiceDep, AnyAuthenticatedUser, CurrentLead
-from app.schemas.alert import AlertKeyCreated, AlertKeyRead
+from app.api.deps import (
+    AlertSender,
+    AlertServiceDep,
+    AnyAuthenticatedUser,
+    CurrentLead,
+)
+from app.schemas.alert import (
+    AlertKeyCreated,
+    AlertKeyRead,
+    AlertMessage,
+    AlertReceipt,
+)
 
 router = APIRouter(tags=["alerts"])
 
 ServiceIdPath = Annotated[int, Path(ge=1, description="Service primary key.")]
+
+
+@router.post(
+    "/alerts",
+    response_model=AlertReceipt,
+    # 200 and not 201, because most messages create nothing. They repeat what
+    # is known, and that has to be a success as well: Alertmanager sends
+    # whatever it did not get rid of again.
+    status_code=status.HTTP_200_OK,
+    summary="Report an alert",
+    responses={
+        401: {"description": "The key is missing, wrong, or no longer valid."},
+        422: {"description": "Not a message, or the service is retired."},
+    },
+)
+async def receive_alerts(
+    message: AlertMessage,
+    alerts: AlertServiceDep,
+    sender: AlertSender,
+) -> AlertReceipt:
+    """For monitoring systems. Takes what Prometheus Alertmanager sends.
+
+    The key says which service it is about, so that is not in the body. An
+    alert that is firing opens an incident, unless there already is one for the
+    same problem.
+    """
+    return await alerts.receive(sender, message)
 
 
 @router.get(

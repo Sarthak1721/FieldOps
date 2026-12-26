@@ -4,6 +4,9 @@ Unlike a service, which just exists, an incident has a LIFE: it is opened,
 somebody picks it up, and it gets resolved. The columns here are that story,
 in order, and answer the four questions every incident review asks: when did
 it start, who took it, when was it over, and what fixed it?
+
+There are TWO WAYS IT CAN BEGIN: somebody notices and opens it, or a monitoring
+system sends an alert. See app/services/alert.py for the second.
 """
 
 import enum
@@ -131,10 +134,19 @@ class Incident(Base, TimestampMixin):
     # RESTRICT on people too: deleting a user must not erase the record of
     # what they did. Users are deactivated, never deleted, which is exactly
     # why is_active exists on that table.
-    opened_by_id: Mapped[int] = mapped_column(
-        ForeignKey("users.id", ondelete="RESTRICT", name="fk_incidents_opened_by"),
-        nullable=False,
+    #
+    # NULL if an alert opened it.
+    opened_by_id: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="RESTRICT", name="fk_incidents_opened_by")
     )
+
+    # WHICH ALERTS THIS INCIDENT IS ABOUT. NULL if a person opened it.
+    #
+    # A monitoring system says something about the same problem many times, and
+    # gives all of it the same name. That is how the second message finds the
+    # incident that the first one opened. Stored as a hash, because that name
+    # can be of any length and an index entry cannot.
+    alert_group: Mapped[str | None] = mapped_column(String(64))
 
     # --- Acknowledged -------------------------------------------------------
     # NULL until somebody takes it, and it can STAY null: a two-minute fix is
@@ -179,7 +191,9 @@ class Incident(Base, TimestampMixin):
     # THREE relationships to the same table, so each has to say which foreign
     # key it means. Without foreign_keys SQLAlchemy refuses to guess.
     service: Mapped[Service] = relationship(lazy="raise", back_populates="incidents")
-    opened_by: Mapped[User] = relationship(lazy="raise", foreign_keys=[opened_by_id])
+    opened_by: Mapped[User | None] = relationship(
+        lazy="raise", foreign_keys=[opened_by_id]
+    )
     acknowledged_by: Mapped[User | None] = relationship(
         lazy="raise", foreign_keys=[acknowledged_by_id]
     )
@@ -194,6 +208,10 @@ class Incident(Base, TimestampMixin):
         # are for everything that does not go through it: a script, a bulk
         # import, someone fixing data at a psql prompt. A "resolved" incident
         # that nobody resolved is a lie the reports would happily repeat.
+        CheckConstraint(
+            "(opened_by_id IS NULL) <> (alert_group IS NULL)",
+            name="opened_by_person_or_alert",
+        ),
         CheckConstraint(
             "status <> 'acknowledged' OR "
             "(acknowledged_at IS NOT NULL AND acknowledged_by_id IS NOT NULL)",
@@ -225,6 +243,20 @@ class Incident(Base, TimestampMixin):
         Index(
             "ix_incidents_unresolved",
             text("opened_at DESC"),
+            postgresql_where=text("status <> 'resolved'"),
+        ),
+        # ONE UNRESOLVED INCIDENT PER GROUP OF ALERTS. Also what a new message
+        # is looked up with.
+        #
+        # AlertService makes sure of it by locking the service. This is what
+        # still holds if somebody changes that code and forgets why: two rows
+        # for one problem are refused, instead of two people being sent after
+        # it. Resolved ones do not count, because a problem may come back.
+        Index(
+            "uq_incidents_unresolved_alert_group",
+            "service_id",
+            "alert_group",
+            unique=True,
             postgresql_where=text("status <> 'resolved'"),
         ),
         Index(None, "opened_by_id"),

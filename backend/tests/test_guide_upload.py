@@ -16,12 +16,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.exceptions import BusinessRuleError, ConflictError
+from app.core.text import storable
 from app.models.guide import Guide, GuideChunk, GuideStatus
 from app.models.service import Service, ServiceCriticality, ServiceStatus, ServiceType
 from app.models.user import User, UserRole
 from app.repositories.guide import GuideRepository
 from app.repositories.service import ServiceRepository
-from app.services.guide import GuideService, recognise, storable
+from app.services.guide import GuideService, recognise
 
 pytestmark = pytest.mark.integration
 

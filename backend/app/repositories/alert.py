@@ -1,15 +1,18 @@
 """Alert data access."""
 
+from collections.abc import Sequence
+from typing import Any
+
 from sqlalchemy import delete, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.models.alert import AlertKey
+from app.models.alert import Alert, AlertKey
 
 
 class AlertRepository:
-    """Query and persist the keys of monitoring systems. Never commits."""
+    """Query and persist alerts, and the keys they come with. Never commits."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -27,6 +30,14 @@ class AlertRepository:
             .where(AlertKey.service_id == service_id)
             .options(selectinload(AlertKey.created_by))
             .execution_options(populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
+    async def find_key(self, key_hash: str) -> AlertKey | None:
+        """Whose key is this? Also finds the one of a deleted service, because
+        deleting a service is soft and leaves its key where it is."""
+        result = await self._session.execute(
+            select(AlertKey).where(AlertKey.key_hash == key_hash)
         )
         return result.scalar_one_or_none()
 
@@ -54,4 +65,34 @@ class AlertRepository:
     async def delete_key(self, service_id: int) -> None:
         await self._session.execute(
             delete(AlertKey).where(AlertKey.service_id == service_id)
+        )
+
+    # --- Alerts -------------------------------------------------------------
+
+    async def save(self, incident_id: int, alerts: Sequence[dict[str, Any]]) -> None:
+        """Store what a message says about these alerts, new or known.
+
+        ONE STATEMENT for all of them: fifty pods that crash together arrive in
+        one message, and a query for each would be a hundred round trips while
+        everybody else waits for the lock on the service.
+
+        No two may have the same fingerprint. Postgres refuses to update a row
+        twice in one statement.
+        """
+        statement = insert(Alert).values(
+            [{"incident_id": incident_id, **alert} for alert in alerts]
+        )
+        await self._session.execute(
+            statement.on_conflict_do_update(
+                index_elements=[Alert.incident_id, Alert.fingerprint],
+                set_={
+                    column: statement.excluded[column]
+                    for column in (
+                        "description",
+                        "source_url",
+                        "started_at",
+                        "ended_at",
+                    )
+                },
+            )
         )

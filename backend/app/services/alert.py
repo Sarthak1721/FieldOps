@@ -1,17 +1,31 @@
 """Alerts from monitoring systems, and the keys that let them in."""
 
+import hashlib
+import json
 import logging
 import secrets
+from collections.abc import Sequence
+from datetime import datetime, timezone
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import BusinessRuleError, NotFoundError
+from app.core.exceptions import (
+    AuthenticationError,
+    BusinessRuleError,
+    NotFoundError,
+)
 from app.core.security import hash_key
+from app.core.text import storable
 from app.models.alert import AlertKey
+from app.models.incident import Incident, IncidentSeverity
 from app.models.service import Service, ServiceStatus
 from app.models.user import User
 from app.repositories.alert import AlertRepository
+from app.repositories.incident import IncidentRepository
 from app.repositories.service import ServiceRepository
+from app.schemas.alert import AlertMessage, AlertReceipt, ReceivedAlert
+from app.services import outage
 
 logger = logging.getLogger(__name__)
 
@@ -19,19 +33,129 @@ logger = logging.getLogger(__name__)
 #: in a commit where it should not be. The secret scan in CI looks for it.
 KEY_PREFIX = "fieldops_"
 
+#: How many alerts of one message are stored. A thousand broken pods are the
+#: same problem as a hundred, and nobody reads the list that far.
+MAX_ALERTS = 100
+
 
 class AlertService:
-    """Business operations on alerts."""
+    """Turns messages from a monitoring system into incidents.
+
+    A MESSAGE IS NOT AN EVENT. Alertmanager never says "this is new". It says
+    how things are, over and over:
+
+        10:00   crash looping: pod a           there is no incident, open one
+        10:05   crash looping: pod a, pod b    there is one. It has two pods now
+        14:05   crash looping: pod a, pod b    a reminder. Nothing is different
+
+    So nothing is ever added up here. Every message is compared with what is
+    known, and a message that arrives twice changes nothing the second time.
+    That is not a detail: Alertmanager sends one again whenever it gets no
+    answer, and a cluster of them would rather say something twice than not at
+    all.
+
+    NO ALERT IS REFUSED BECAUSE IT LOOKS ODD. It would look just as odd every
+    time it is sent again, so nobody would ever hear about the problem. A missing
+    name, a title that is too long or a clock that is wrong are put right as well
+    as possible instead.
+    """
 
     def __init__(
         self,
         repository: AlertRepository,
+        incident_repository: IncidentRepository,
         service_repository: ServiceRepository,
         session: AsyncSession,
     ) -> None:
         self._repository = repository
+        self._incidents = incident_repository
         self._services = service_repository
         self._session = session
+
+    # --- Messages -----------------------------------------------------------
+
+    async def identify(self, key: str) -> AlertKey:
+        """The key that this is, or an error if it is none."""
+        found = await self._repository.find_key(hash_key(key))
+        if found is None:
+            # Without the key. A wrong one here is probably the right one for
+            # something else.
+            logger.warning("Refused an alert that came with an unknown key")
+            raise AuthenticationError()
+        return found
+
+    async def receive(self, key: AlertKey, message: AlertMessage) -> AlertReceipt:
+        """Open an incident, or bring the one that is there up to date."""
+        # LOCK FIRST, like everything that changes an incident and its service.
+        # Two messages about the same problem would otherwise both look, both
+        # find no incident, and both open one.
+        service = await self._services.get_for_update(key.service_id)
+        if service is None:
+            # Deleted. Its key is still there, but an incident on something that
+            # nobody can see is an incident that nobody can close.
+            raise AuthenticationError()
+        if service.status is ServiceStatus.RETIRED:
+            raise BusinessRuleError(
+                f"'{service.slug}' is retired, so nothing can be wrong with it."
+            )
+
+        now = datetime.now(timezone.utc)
+        key.last_used_at = now
+
+        firing = [alert for alert in message.alerts if alert.status == "firing"]
+        group = _digest(message.groupKey or _name(message.alerts[0]))
+        incident = await self._incidents.get_unresolved_by_alert(service.id, group)
+
+        if incident is not None:
+            outcome = "updated"
+        elif firing:
+            outcome = "opened"
+            incident = await self._open(service, group, firing, now)
+        else:
+            # The end of something that is already resolved, or that began
+            # before anybody connected this.
+            await self._session.commit()
+            return AlertReceipt(outcome="ignored", incident_id=None)
+
+        if any(map(_is_critical, firing)):
+            # New, or a warning until now that got worse. Never the other way
+            # round: that the critical alert has stopped does not undo that
+            # there was one.
+            incident.severity = IncidentSeverity.CRITICAL
+            outage.begin(service, incident.title)
+
+        await self._repository.save(incident.id, _rows(message.alerts, now))
+        await self._session.commit()
+        logger.info(
+            "Alert for service=%s: incident id=%s %s, %s firing",
+            service.slug,
+            incident.id,
+            outcome,
+            len(firing),
+        )
+        return AlertReceipt(outcome=outcome, incident_id=incident.id)
+
+    async def _open(
+        self,
+        service: Service,
+        group: str,
+        firing: Sequence[ReceivedAlert],
+        now: datetime,
+    ) -> Incident:
+        incident = self._incidents.add(
+            Incident(
+                service_id=service.id,
+                title=_title(firing),
+                severity=IncidentSeverity.WARNING,
+                # When it BEGAN to fire, and not when we heard of it. Alertmanager
+                # waits half a minute for more of the same before it says
+                # anything, and much longer if it could not reach us.
+                opened_at=min(_began(alert, now) for alert in firing),
+                alert_group=group,
+            )
+        )
+        await self._incidents.flush()   # gives it the id that the alerts need
+        return incident
 
     # --- Keys ---------------------------------------------------------------
 
@@ -76,3 +200,98 @@ class AlertService:
         if service is None:
             raise NotFoundError("Service", service_id)
         return service
+
+
+# --- From their words to ours -----------------------------------------------
+
+
+def _name(alert: ReceivedAlert) -> str:
+    return _short(alert.labels.get("alertname", ""), 200) or "Unnamed alert"
+
+
+def _is_critical(alert: ReceivedAlert) -> bool:
+    """Only if it says exactly that.
+
+    There is no list of allowed severities, and people write "page", "major" or
+    "P1". A critical incident marks its service as down, and a word that nobody
+    here knows is no reason to.
+    """
+    return alert.labels.get("severity", "").strip().lower() == "critical"
+
+
+def _began(alert: ReceivedAlert, now: datetime) -> datetime:
+    """Never in the future, or the incident would have lasted less than nothing."""
+    return min(alert.starts_at or now, now)
+
+
+def _title(firing: Sequence[ReceivedAlert]) -> str:
+    """"KubePodCrashLooping: Pod is crash looping."
+
+    THE NAME IS FIRST AND EXACTLY AS IT IS, because the guide has the same one.
+    Somebody who asks the guides about this incident searches for its title.
+    """
+    names = list(dict.fromkeys(map(_name, firing)))
+    if len(names) > 1:
+        others = len(names) - 1
+        return _short(
+            f"{names[0]} and {others} other alert{'' if others == 1 else 's'}", 200
+        )
+
+    summaries = (alert.annotations.get("summary", "") for alert in firing)
+    summary = next(filter(None, map(str.strip, summaries)), "")
+    return _short(f"{names[0]}: {summary}" if summary else names[0], 200)
+
+
+def _rows(alerts: Sequence[ReceivedAlert], now: datetime) -> list[dict[str, Any]]:
+    """The alerts as they are stored, each of them once.
+
+    What is still firing goes first, so that is what is left if there are more
+    than we keep.
+    """
+    rows: dict[str, dict[str, Any]] = {}
+    for alert in sorted(alerts, key=lambda alert: alert.status != "firing"):
+        labels = {
+            storable(label): storable(value) for label, value in alert.labels.items()
+        }
+        began = _began(alert, now)
+        about = alert.annotations
+        rows.setdefault(
+            _digest(json.dumps(labels, sort_keys=True)),
+            {
+                "name": _name(alert),
+                "labels": {k: v for k, v in labels.items() if k != "alertname"},
+                "description": _short(
+                    about.get("description") or about.get("summary") or "", 5000
+                )
+                or None,
+                "source_url": _web_address(alert.source_url),
+                "started_at": began,
+                "ended_at": (
+                    None
+                    if alert.status == "firing"
+                    else max(began, min(alert.ends_at or now, now))
+                ),
+            },
+        )
+    return [
+        {"fingerprint": fingerprint, **row}
+        for fingerprint, row in list(rows.items())[:MAX_ALERTS]
+    ]
+
+
+def _web_address(url: str | None) -> str | None:
+    """Only http and https. This becomes a link that people click, and a link
+    can also be a script."""
+    if url is None or not url.lower().startswith(("http://", "https://")):
+        return None
+    return storable(url) if len(url) <= 2000 else None
+
+
+def _short(text: str, length: int) -> str:
+    text = storable(text).strip()
+    return text if len(text) <= length else text[: length - 1].rstrip() + "…"
+
+
+def _digest(text: str) -> str:
+    """Always 64 characters, whatever goes in."""
+    return hashlib.sha256(text.encode("utf-8", errors="ignore")).hexdigest()

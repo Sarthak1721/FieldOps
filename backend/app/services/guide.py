@@ -15,6 +15,7 @@ from app.core.exceptions import (
     ConflictError,
     NotFoundError,
 )
+from app.core.text import storable
 from app.models.guide import Guide, GuideChunk, GuideStatus
 from app.models.user import User
 from app.repositories.guide import GuideRepository, SearchHit
@@ -70,16 +71,6 @@ def recognise(filename: str, content: bytes) -> str:
     raise BusinessRuleError(
         "This file is not plain text. If it is, save it as UTF-8 and try again."
     )
-
-
-def storable(text: str) -> str:
-    """The same text without what Postgres cannot take.
-
-    A PDF says which letter each of its shapes stands for, and some say it
-    wrong: a zero byte, or half of a character that needs two halves. One such
-    letter in a 200-page guide was enough to fail all of it.
-    """
-    return text.replace("\0", "").encode("utf-8", errors="ignore").decode("utf-8")
 
 
 class GuideService:
@@ -352,6 +343,10 @@ class GuideService:
         """
         try:
             reader = PdfReader(str(path))
+            # A PDF says which letter each of its shapes stands for, and some
+            # say it wrong. One such letter in a 200-page guide was enough to
+            # fail all of it, hence storable().
+            #
             # `or ""` because extract_text() returns None for pages with no
             # text layer — an image-only page in an otherwise fine document.
             # Without it, one scanned page raises TypeError and loses the

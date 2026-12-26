@@ -39,6 +39,24 @@ class IncidentRepository:
         )
         return result.scalar_one_or_none()
 
+    async def get_unresolved_by_alert(
+        self, service_id: int, alert_group: str
+    ) -> Incident | None:
+        """The incident that these alerts are about, if it is not over yet.
+
+        At most one: uq_incidents_unresolved_alert_group makes sure of it.
+        """
+        result = await self._session.execute(
+            select(Incident)
+            .where(
+                Incident.service_id == service_id,
+                Incident.alert_group == alert_group,
+                Incident.status != IncidentStatus.RESOLVED,
+            )
+            .execution_options(populate_existing=True)
+        )
+        return result.scalar_one_or_none()
+
     async def list(
         self,
         *,
@@ -167,6 +185,10 @@ class IncidentRepository:
     def add(self, incident: Incident) -> Incident:
         self._session.add(incident)
         return incident
+
+    async def flush(self) -> None:
+        """Send what is staged, so that a new incident has its id. No commit."""
+        await self._session.flush()
 
     # --- Query construction -------------------------------------------------
 

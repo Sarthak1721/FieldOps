@@ -1,10 +1,83 @@
 """API schemas for alerts."""
 
 from datetime import datetime
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 
 from app.schemas.incident import PersonSummary
+
+
+def _unless_unknown(moment: datetime) -> datetime | None:
+    """Go has no null for a time, so programs written in it send the year 1."""
+    return None if moment.year == 1 else moment
+
+
+Moment = Annotated[AwareDatetime, AfterValidator(_unless_unknown)]
+
+
+class ReceivedAlert(BaseModel):
+    """One alert, the way Prometheus Alertmanager describes it.
+
+    AS LITTLE AS POSSIBLE IS REQUIRED, and what is unknown is ignored instead
+    of refused. That is the opposite of every other schema in this project, and
+    on purpose. A refused form goes back to somebody who can correct it. A
+    refused alert is a problem that nobody hears about.
+    """
+
+    model_config = ConfigDict(
+        extra="ignore", populate_by_name=True, coerce_numbers_to_str=True
+    )
+
+    status: Literal["firing", "resolved"]
+    labels: dict[str, str] = Field(
+        default_factory=dict,
+        description="What the alert is called and what it is about.",
+        examples=[
+            {
+                "alertname": "KubePodCrashLooping",
+                "severity": "warning",
+                "namespace": "shop",
+                "pod": "checkout-7d9f",
+            }
+        ],
+    )
+    annotations: dict[str, str] = Field(
+        default_factory=dict,
+        description="Text for people: `summary` and `description`.",
+        examples=[{"summary": "Pod is crash looping."}],
+    )
+    starts_at: Moment | None = Field(default=None, alias="startsAt")
+    ends_at: Moment | None = Field(default=None, alias="endsAt")
+    source_url: str | None = Field(default=None, alias="generatorURL")
+
+
+class AlertMessage(BaseModel):
+    """Body of POST /alerts: the webhook format of Prometheus Alertmanager.
+
+    Grafana sends the same fields. So can a script: `alerts` is all it needs.
+    """
+
+    model_config = ConfigDict(extra="ignore")
+
+    alerts: list[ReceivedAlert] = Field(min_length=1)
+
+    # Spelled the way it arrives. An alias would be prettier, and on the outer
+    # model of a request it makes this version of FastAPI print a warning.
+    groupKey: str | None = Field(  # noqa: N815
+        default=None,
+        description=(
+            "Messages with the same one are about the same incident. Without "
+            "it, the name of the first alert is used."
+        ),
+    )
+
+
+class AlertReceipt(BaseModel):
+    """What a message has led to. For whoever tries it by hand."""
+
+    outcome: Literal["opened", "updated", "ignored"]
+    incident_id: int | None
 
 
 class AlertKeyRead(BaseModel):

@@ -135,6 +135,14 @@ describe('an incident', () => {
     expect(calls.filter((call) => call.method === 'POST')).toEqual([])
   })
 
+  it('says so when an alert opened it, and not a person', async () => {
+    renderApp('/incidents/7', {
+      'GET /incidents/7': () => [200, { ...OUTAGE, opened_by: null }],
+    })
+
+    expect(await screen.findByText('An alert opened it')).toBeInTheDocument()
+  })
+
   it('can be asked about even if it has the shortest title there is', async () => {
     renderApp('/incidents/7', {
       'GET /incidents/7': () => [200, { ...OUTAGE, title: 'OOM' }],
