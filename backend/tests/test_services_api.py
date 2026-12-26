@@ -107,6 +107,55 @@ async def test_a_url_that_is_not_http_is_rejected(
     assert updated.status_code == 422
 
 
+@pytest.mark.parametrize("field", ["name", "team"])
+async def test_a_blank_name_is_not_a_name(
+    lead_client: AsyncClient, field: str
+) -> None:
+    """The name is what people click on in the list."""
+    created = await lead_client.post(SERVICES, json=payload(**{field: "   "}))
+    assert created.status_code == 422
+
+    service = (await lead_client.post(SERVICES, json=payload())).json()
+    url = f"{SERVICES}/{service['id']}"
+    assert (await lead_client.patch(url, json={field: "   "})).status_code == 422
+
+    trimmed = await lead_client.patch(url, json={field: "  Cards  "})
+    assert trimmed.json()[field] == "Cards"
+
+
+@pytest.mark.parametrize("field", ["name", "team", "service_type", "criticality"])
+async def test_a_required_field_cannot_be_cleared(
+    lead_client: AsyncClient, field: str
+) -> None:
+    """REGRESSION TEST. `null` reached the database, which refused it, and the
+    client was told that something unexpected had happened."""
+    service = (await lead_client.post(SERVICES, json=payload())).json()
+
+    response = await lead_client.patch(
+        f"{SERVICES}/{service['id']}", json={field: None}
+    )
+
+    assert response.status_code == 422
+    assert response.json()["error"]["details"][0]["field"] == field
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/99999999999999999999",             # an id larger than a BIGINT
+        "?offset=99999999999999999999",
+        "?search=%00",                       # NUL, which text cannot hold
+    ],
+)
+async def test_a_value_the_database_cannot_hold_is_not_a_500(
+    lead_client: AsyncClient, path: str
+) -> None:
+    response = await lead_client.get(SERVICES + path)
+
+    assert response.status_code == 422
+    assert "cannot be stored" in response.json()["error"]["message"]
+
+
 async def test_a_url_is_stored_exactly_as_typed(lead_client: AsyncClient) -> None:
     """The validator would add a slash to the end. The user did not."""
     response = await lead_client.post(

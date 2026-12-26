@@ -25,6 +25,7 @@ from pydantic import (
     ConfigDict,
     Field,
     HttpUrl,
+    StringConstraints,
     TypeAdapter,
     field_validator,
 )
@@ -52,6 +53,13 @@ def _check_url(value: str) -> str:
 
 WebAddress = Annotated[str, Field(max_length=500), AfterValidator(_check_url)]
 
+#: Trimmed BEFORE the length is checked, so that three spaces are not a name.
+#: The name is also what people click on in the list, and there is nothing to
+#: click on in a blank one.
+Line = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)
+]
+
 
 class ServiceBase(BaseModel):
     """Fields common to create and update.
@@ -60,16 +68,10 @@ class ServiceBase(BaseModel):
     contains no id and no timestamps: those are server-owned.
     """
 
-    name: str = Field(
-        min_length=1,
-        max_length=200,
-        description="Human-readable name, e.g. 'Checkout API'.",
-    )
+    name: Line = Field(description="Human-readable name, e.g. 'Checkout API'.")
     service_type: ServiceType = Field(description="What kind of thing this is.")
-    team: str = Field(
-        min_length=1,
-        max_length=200,
-        description="Who owns it and gets called about it, e.g. 'Payments'.",
+    team: Line = Field(
+        description="Who owns it and gets called about it, e.g. 'Payments'."
     )
     url: WebAddress | None = Field(
         default=None, description="Where it runs, if it has an address."
@@ -120,11 +122,6 @@ class ServiceCreate(ServiceBase):
             )
         return slug
 
-    @field_validator("name", "team")
-    @classmethod
-    def strip_whitespace(cls, value: str) -> str:
-        return value.strip()
-
 
 class ServiceUpdate(BaseModel):
     """Body of PATCH /services/{id}. Every field optional.
@@ -146,12 +143,26 @@ class ServiceUpdate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str | None = Field(default=None, min_length=1, max_length=200)
+    name: Line | None = None
     service_type: ServiceType | None = None
-    team: str | None = Field(default=None, min_length=1, max_length=200)
+    team: Line | None = None
     url: WebAddress | None = None
     criticality: ServiceCriticality | None = None
     notes: str | None = None
+
+    @field_validator("name", "service_type", "team", "criticality")
+    @classmethod
+    def refuse_null(cls, value: object) -> object:
+        """`null` means "clear this", and these four cannot be empty.
+
+        They are optional here only because a client may leave them OUT.
+        Pydantic does not validate a default, so this runs exactly when the
+        client sent the field. Without it the database refused the null
+        instead, and the client saw a 500.
+        """
+        if value is None:
+            raise ValueError("This cannot be cleared.")
+        return value
 
 
 class ServiceRead(BaseModel):

@@ -11,9 +11,11 @@ one route and {"error": {...}} on another.
 import logging
 from typing import Any
 
+import asyncpg
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import DBAPIError
 
 from app.core.config import get_settings
 from app.core.exceptions import (
@@ -171,6 +173,42 @@ async def validation_handler(
     )
 
 
+async def database_handler(request: Request, exc: DBAPIError) -> JSONResponse:
+    """422 for a value that is fine in JSON and impossible in Postgres.
+
+    There are two ways in: a number too big for a BIGINT, as in
+    /services/99999999999999999999, and the NUL character, which Postgres text
+    cannot hold and which turns up in pasted program output. Both used to be a
+    500, which tells the client to try again and us to go looking for a bug.
+
+    HERE, AND NOT IN THE SCHEMAS. A check on every id, offset, search box and
+    text field works until somebody adds the next one. The database already
+    refuses these itself, so one place to translate its answer covers them all.
+
+    Anything else it objects to is our mistake, and stays a 500.
+    """
+    # asyncpg's own error, which SQLAlchemy wraps. The first kind is refused by
+    # Postgres, the second by the driver before anything is sent.
+    cause = getattr(exc.orig, "__cause__", None)
+    if not isinstance(cause, asyncpg.DataError | ValueError):
+        raise exc
+
+    logger.warning(
+        "Refused an unstorable value on %s %s: %s",
+        request.method,
+        request.url.path,
+        type(cause).__name__,
+    )
+    return JSONResponse(
+        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+        content=_error_body(
+            "validation_error",
+            "The request contains a number that is too large, or text with a "
+            "character that cannot be stored.",
+        ),
+    )
+
+
 async def unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
     """500 for anything we did not anticipate.
 
@@ -218,6 +256,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     app.add_exception_handler(ConflictError, conflict_handler)
     app.add_exception_handler(BusinessRuleError, business_rule_handler)
     app.add_exception_handler(RequestValidationError, validation_handler)
+    app.add_exception_handler(DBAPIError, database_handler)
 
     # Safety net for unregistered FieldOpsError subclasses -> 422.
     app.add_exception_handler(FieldOpsError, business_rule_handler)
