@@ -19,8 +19,12 @@ have to work out which. Hand-written orthogonal vectors make the expected
 ordering arithmetic rather than empirical.
 """
 
+import math
+import random
+from collections.abc import Sequence
+
 import pytest
-from sqlalchemy import func, update
+from sqlalchemy import func, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.guide import Guide, GuideChunk, GuideStatus
@@ -45,6 +49,21 @@ def vector(index: int) -> list[float]:
     return values
 
 
+def crowd(size: int, *, similarity: float) -> list[list[float]]:
+    """Vectors that are all this similar to vector(0), and otherwise random.
+
+    Not a neat pattern, because the index finds its way from one vector to the
+    next nearest. If they are all equally far apart, there is no way to find.
+    """
+    dice = random.Random(size)
+    vectors = []
+    for _ in range(size):
+        rest = [dice.gauss(0, 1) for _ in range(DIMENSIONS - 1)]
+        scale = math.sqrt((1 - similarity**2) / sum(value**2 for value in rest))
+        vectors.append([similarity, *(value * scale for value in rest)])
+    return vectors
+
+
 async def seed(
     session: AsyncSession,
     *,
@@ -52,8 +71,11 @@ async def seed(
     status: GuideStatus = GuideStatus.READY,
     deleted: bool = False,
     axis: int = 0,
+    chunks: Sequence[str] = ("Disk limits.",),
+    embeddings: Sequence[list[float]] | None = None,
 ) -> tuple[Service, Guide]:
-    """One service, one guide, one chunk — the smallest searchable unit."""
+    """One service and one guide with, unless told otherwise, one chunk."""
+    embeddings = embeddings or [vector(axis)] * len(chunks)
     user = User(
         email=f"{slug.lower()}@example.com",
         full_name="Test Uploader",
@@ -92,14 +114,17 @@ async def seed(
     session.add(guide)
     await session.flush()
 
-    session.add(
+    session.add_all(
         GuideChunk(
             guide_id=guide.id,
             service_id=service.id,
-            chunk_index=0,
+            chunk_index=index,
             page_number=1,
-            content=f"Disk limits for {slug}.",
-            embedding=vector(axis),
+            content=content,
+            embedding=embedding,
+        )
+        for index, (content, embedding) in enumerate(
+            zip(chunks, embeddings, strict=True)
         )
     )
     await session.flush()
@@ -200,6 +225,75 @@ async def test_service_filter_narrows_to_one_service(db_session: AsyncSession) -
     )
 
     assert [hit.guide_title for hit in hits] == ["api-7 Guide"]
+
+
+async def force_the_vector_index(session: AsyncSession) -> None:
+    """Make Postgres search the way it does once there are thousands of guides.
+
+    For a small table it does not bother with the index, and the two tests
+    below would pass without the code they are about.
+
+    Rebuilt first, because every test rolls back and leaves its rows behind in
+    the index. Both of these are undone with the rest of the transaction.
+    """
+    await session.execute(text("REINDEX INDEX ix_guide_chunks_embedding_hnsw"))
+    for other_plan in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
+        await session.execute(text(f"SET LOCAL {other_plan} = off"))
+
+
+async def test_other_services_cannot_crowd_out_the_one_that_was_asked_about(
+    db_session: AsyncSession,
+) -> None:
+    """REGRESSION TEST for a bug that only shows once there are many guides.
+
+    The vector index picks its 40 nearest chunks first, and the filter comes
+    second. When those 40 all belong to somebody else, a search in one service
+    came back empty, and /ask said that the guides did not cover it.
+    """
+    await seed(
+        db_session,
+        slug="api-8",
+        chunks=["Closer."] * 60,
+        embeddings=crowd(60, similarity=0.9),
+    )
+    wanted, _ = await seed(
+        db_session,
+        slug="api-9",
+        chunks=["Mine."] * 5,
+        embeddings=crowd(5, similarity=0.7),
+    )
+    await force_the_vector_index(db_session)
+
+    hits = await GuideRepository(db_session).search(
+        vector(0), service_id=wanted.id, limit=5
+    )
+
+    assert [hit.content for hit in hits] == ["Mine."] * 5
+
+
+async def test_a_deleted_service_cannot_crowd_out_the_others(
+    db_session: AsyncSession,
+) -> None:
+    """The same bug from the other side. Its chunks are still in the index, and
+    as long as they were nearer, nothing else was found in any service."""
+    await seed(
+        db_session,
+        slug="gone",
+        chunks=["Gone."] * 60,
+        embeddings=crowd(60, similarity=0.9),
+        deleted=True,
+    )
+    await seed(
+        db_session,
+        slug="alive",
+        chunks=["Alive."] * 5,
+        embeddings=crowd(5, similarity=0.7),
+    )
+    await force_the_vector_index(db_session)
+
+    hits = await GuideRepository(db_session).search(vector(0), limit=5)
+
+    assert [hit.content for hit in hits] == ["Alive."] * 5
 
 
 async def test_similarity_floor_discards_weak_matches(

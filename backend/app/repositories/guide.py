@@ -3,7 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.guide import Guide, GuideChunk, GuideStatus
@@ -217,10 +217,35 @@ class GuideRepository:
             # to narrow before the vector comparison.
             stmt = stmt.where(GuideChunk.service_id == service_id)
 
-        # ORDER BY the distance expression, then LIMIT. This shape is what
-        # lets the planner use the HNSW index — an approximate index can only
-        # answer "nearest k", so it needs both the ordering and the limit.
-        stmt = stmt.order_by(distance).limit(limit)
+        # AN INDEX CAN COME BACK EMPTY-HANDED ALTHOUGH THE TABLE IS FULL.
+        #
+        # It picks the 40 nearest chunks of everything there is, and only then
+        # are the ones dropped that the conditions above do not allow. With
+        # 20,000 chunks in fifty services, asking for the best five of ONE
+        # service returned two, one or none, and /ask said the guides did not
+        # cover it.
+        if service_id is not None:
+            # So inside one service the index is not used. There are a few
+            # hundred chunks at most, comparing with all of them takes a few
+            # milliseconds, and nothing gets missed. "+ 0" is what tells the
+            # planner: an index can only sort by the exact expression that it
+            # was built for.
+            nearest_first = distance + 0
+        else:
+            # Across all services the index is needed, but it has to keep
+            # looking until there are enough. LOCAL means until the end of this
+            # transaction, so it does not leak to whoever gets the connection
+            # next. Needs pgvector 0.8.
+            await self._session.execute(
+                text("SET LOCAL hnsw.iterative_scan = strict_order")
+            )
+            # ORDER BY the distance expression, then LIMIT. This shape is what
+            # lets the planner use the HNSW index — an approximate index can
+            # only answer "nearest k", so it needs both the ordering and the
+            # limit.
+            nearest_first = distance
+
+        stmt = stmt.order_by(nearest_first).limit(limit)
 
         rows = (await self._session.execute(stmt)).all()
 
