@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from app import worker
 from app.api import deps
 from app.core.config import get_settings
+from app.db.session import SESSION_OPTIONS
 from app.models.service import Service, ServiceCriticality, ServiceType
 from tests.test_rag import FakeLLM
 
@@ -58,8 +59,8 @@ async def checkout(
     lead_client._transport.app.dependency_overrides[get_settings] = lambda: settings
     sessions = async_sessionmaker(
         bind=db_session.bind,
-        expire_on_commit=False,
         join_transaction_mode="create_savepoint",
+        **SESSION_OPTIONS,
     )
     monkeypatch.setattr(deps, "get_embedding_model", SameForEverything)
     monkeypatch.setattr(worker, "get_embedding_model", SameForEverything)

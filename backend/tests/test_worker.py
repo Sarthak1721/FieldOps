@@ -20,6 +20,7 @@ from app import worker
 from app.api import deps
 from app.core.config import Settings, get_settings
 from app.db.lock import process_lock
+from app.db.session import SESSION_OPTIONS
 from app.models.guide import Guide, GuideStatus
 from app.models.service import Service, ServiceCriticality, ServiceStatus, ServiceType
 from app.models.user import User, UserRole
@@ -45,8 +46,8 @@ def isolated_worker(
     """Point the worker at this test's transaction and upload folder."""
     sessions = async_sessionmaker(
         bind=db_session.bind,
-        expire_on_commit=False,
         join_transaction_mode="create_savepoint",
+        **SESSION_OPTIONS,
     )
     monkeypatch.setattr(worker, "get_sessionmaker", lambda: sessions)
     monkeypatch.setattr(worker, "get_embedding_model", ConstantEmbeddings)

@@ -16,6 +16,7 @@ from sqlalchemy.pool import NullPool
 
 from app.core.config import get_settings
 from app.core.exceptions import BusinessRuleError, ConflictError
+from app.db.session import SESSION_OPTIONS
 from app.models.incident import Incident, IncidentSeverity
 from app.models.service import Service, ServiceStatus, ServiceType
 from app.models.user import User
@@ -118,7 +119,7 @@ async def world(test_database: None) -> AsyncIterator[World]:
     engine = create_async_engine(
         get_settings().sqlalchemy_database_uri, poolclass=NullPool
     )
-    world = World(lambda: AsyncSession(bind=engine, expire_on_commit=False))
+    world = World(lambda: AsyncSession(bind=engine, **SESSION_OPTIONS))
 
     async with world.new_session() as session:
         asha, ravi = (

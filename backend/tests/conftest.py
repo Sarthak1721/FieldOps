@@ -20,6 +20,7 @@ from sqlalchemy.pool import NullPool
 from app.api.deps import get_login_limiter, get_question_limiters
 from app.core.config import get_settings
 from app.core.security import hash_password
+from app.db.session import SESSION_OPTIONS
 
 # Import the FACTORY, never app.main. Importing app.main executes
 # `app = create_app()` at module scope, which reads .env before any fixture
@@ -237,8 +238,8 @@ async def db_session(test_database: None) -> AsyncIterator[AsyncSession]:
     transaction = await connection.begin()
     session = AsyncSession(
         bind=connection,
-        expire_on_commit=False,
         join_transaction_mode="create_savepoint",
+        **SESSION_OPTIONS,
     )
 
     try:

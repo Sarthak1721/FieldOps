@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine
 from app.api import deps
 from app.core.config import get_settings
 from app.core.rate_limit import SlidingWindowRateLimiter
+from app.db.session import SESSION_OPTIONS
 from app.models.user import UserRole
 from app.repositories.guide import GuideRepository, SearchHit
 from app.repositories.service import ServiceRepository
@@ -211,7 +212,7 @@ async def test_no_database_connection_is_held_while_the_model_replies(
             return await super().complete(**kwargs)
 
     try:
-        async with AsyncSession(engine, expire_on_commit=False) as session:
+        async with AsyncSession(engine, **SESSION_OPTIONS) as session:
             guides = GuideService(
                 WatchingRepository(session),
                 ServiceRepository(session),
