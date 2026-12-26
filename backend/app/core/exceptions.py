@@ -4,15 +4,15 @@ WHY THESE EXIST — the single most common layering violation in FastAPI is
 this, in a service:
 
     from fastapi import HTTPException
-    raise HTTPException(status_code=404, detail="Asset not found")
+    raise HTTPException(status_code=404, detail="Service not found")
 
 It works, and it is wrong. HTTPException is a WEB FRAMEWORK class. Importing
 it into a service means your business logic now requires FastAPI to run. The
-Phase 6 background worker that re-indexes manuals has no HTTP request; the
+Phase 6 background worker that re-indexes guides has no HTTP request; the
 bulk CSV importer has no HTTP request. Both would either crash or raise an
 HTTP error nobody catches.
 
-So services raise DOMAIN exceptions — "this asset does not exist", "that tag
+So services raise DOMAIN exceptions — "this service does not exist", "that slug
 is already taken" — and one place, app/api/errors.py, translates them into
 status codes. One mapping, defined once, applied everywhere.
 
@@ -51,7 +51,7 @@ class NotFoundError(FieldOpsError):
 class ConflictError(FieldOpsError):
     """The request is valid but conflicts with existing state.
 
-    Creating an asset with a tag that already exists, for example. This is
+    Creating a service with a slug that already exists, for example. This is
     NOT a validation error: the payload is well-formed and every field is
     individually legal. It is the CURRENT STATE OF THE WORLD that makes it
     impossible — which is exactly what HTTP 409 means.
@@ -131,8 +131,8 @@ class RateLimitedError(FieldOpsError):
 class BusinessRuleError(FieldOpsError):
     """An operation is forbidden by a domain rule.
 
-    Example: an asset cannot be marked DECOMMISSIONED while it still has an
-    open critical inspection. Nothing about the request is malformed and
+    Example: a service cannot be marked RETIRED while it still has an
+    unresolved incident. Nothing about the request is malformed and
     nothing conflicts on uniqueness — the domain simply forbids it.
 
     Maps to 422: the server understood the request and the syntax is fine,

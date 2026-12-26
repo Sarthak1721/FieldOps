@@ -28,7 +28,7 @@ def make_user(
     email: str = "tech@example.com",
     *,
     is_active: bool = True,
-    role: UserRole = UserRole.TECHNICIAN,
+    role: UserRole = UserRole.ENGINEER,
 ) -> User:
     return User(
         id=user_id,

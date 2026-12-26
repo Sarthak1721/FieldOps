@@ -90,29 +90,29 @@ async def test_create_user_requires_authentication(
     assert response.status_code == 401
 
 
-async def test_technician_cannot_create_users(
-    technician_client: AsyncClient,
+async def test_engineer_cannot_create_users(
+    engineer_client: AsyncClient,
 ) -> None:
     """403, not 401. We know exactly who they are; they may not do this.
 
     Retrying with the same credentials fixes a 401 after logging in. It will
     never fix a 403.
     """
-    response = await technician_client.post(CREATE_USER, json=credentials())
+    response = await engineer_client.post(CREATE_USER, json=credentials())
 
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "permission_denied"
 
 
-async def test_supervisor_cannot_create_users(
-    supervisor_client: AsyncClient,
+async def test_lead_cannot_create_users(
+    lead_client: AsyncClient,
 ) -> None:
     """Roles are listed explicitly, never compared by ordering.
 
-    A supervisor outranks a technician for assets and still may not manage
-    users. `if role >= SUPERVISOR` would have granted this by accident.
+    A lead outranks an engineer for services and still may not manage
+    users. `if role >= LEAD` would have granted this by accident.
     """
-    response = await supervisor_client.post(CREATE_USER, json=credentials())
+    response = await lead_client.post(CREATE_USER, json=credentials())
 
     assert response.status_code == 403
 
@@ -123,7 +123,7 @@ async def test_created_user_defaults_to_the_least_privileged_role(
     """Security defaults must fail CLOSED."""
     response = await admin_client.post(CREATE_USER, json=credentials())
 
-    assert response.json()["role"] == "technician"
+    assert response.json()["role"] == "engineer"
 
 
 async def test_create_user_normalises_email_case(
@@ -218,7 +218,7 @@ async def test_login_returns_a_token_pair(
     api_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
 
     response = await api_client.post(
@@ -241,7 +241,7 @@ async def test_login_is_case_insensitive_on_email(
     api_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     """Normalisation must be applied on BOTH sides of the comparison."""
-    await create_user_directly(db_session, email=EMAIL, role=UserRole.TECHNICIAN)
+    await create_user_directly(db_session, email=EMAIL, role=UserRole.ENGINEER)
 
     response = await api_client.post(
         LOGIN, json={"email": "NEWUSER@Example.COM", "password": DEFAULT_PASSWORD}
@@ -253,7 +253,7 @@ async def test_login_is_case_insensitive_on_email(
 async def test_login_with_a_wrong_password_returns_401(
     api_client: AsyncClient, db_session: AsyncSession
 ) -> None:
-    await create_user_directly(db_session, email=EMAIL, role=UserRole.TECHNICIAN)
+    await create_user_directly(db_session, email=EMAIL, role=UserRole.ENGINEER)
 
     response = await api_client.post(
         LOGIN, json={"email": EMAIL, "password": "wrong-password-entirely"}
@@ -271,7 +271,7 @@ async def test_login_error_is_identical_for_unknown_and_wrong_password(
     If "no such account" and "wrong password" differ, login becomes an
     oracle: an attacker submits addresses and learns which are registered.
     """
-    await create_user_directly(db_session, email=EMAIL, role=UserRole.TECHNICIAN)
+    await create_user_directly(db_session, email=EMAIL, role=UserRole.ENGINEER)
 
     wrong_password = await api_client.post(
         LOGIN, json={"email": EMAIL, "password": "wrong-password-entirely"}
@@ -308,7 +308,7 @@ async def test_login_is_rate_limited(
     the handler — so a throttled request never reaches bcrypt, and the
     limiter cannot itself become the denial of service.
     """
-    await create_user_directly(db_session, email=EMAIL, role=UserRole.TECHNICIAN)
+    await create_user_directly(db_session, email=EMAIL, role=UserRole.ENGINEER)
     body = {"email": EMAIL, "password": "wrong-password-entirely"}
 
     codes = [
@@ -337,7 +337,7 @@ async def test_a_successful_login_clears_the_throttle(
     The limit exists to slow down GUESSING, not to ration correct logins.
     """
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     wrong = {"email": EMAIL, "password": "wrong-password-entirely"}
 
@@ -379,7 +379,7 @@ async def test_me_returns_the_current_user(
     api_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
 
@@ -431,7 +431,7 @@ async def test_refresh_token_is_rejected_on_a_protected_route(
     into seven days.
     """
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
 
@@ -449,7 +449,7 @@ async def test_refresh_returns_a_new_working_pair(
     api_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
 
@@ -468,7 +468,7 @@ async def test_refresh_rotates_the_refresh_token(
 ) -> None:
     """Each refresh token is used once, limiting the damage from a stolen one."""
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
 
@@ -483,7 +483,7 @@ async def test_access_token_is_rejected_by_refresh(
     api_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
 
@@ -506,7 +506,7 @@ async def test_logout_revokes_the_refresh_token(
     itself and dies for good once the access token expires.
     """
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
 
@@ -535,7 +535,7 @@ async def test_logout_leaves_the_access_token_working(
     behaviour they are changing.
     """
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
     await api_client.post(LOGOUT, json={"refresh_token": tokens["refresh_token"]})
@@ -550,7 +550,7 @@ async def test_logout_is_idempotent(
 ) -> None:
     """Logging out twice must succeed twice."""
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
     body = {"refresh_token": tokens["refresh_token"]}
@@ -582,7 +582,7 @@ async def test_logout_all_kills_the_access_token_immediately(
     makes immediate global revocation cost nothing.
     """
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
     headers = auth_header(tokens["access_token"])
@@ -600,7 +600,7 @@ async def test_logout_all_kills_the_refresh_token_too(
     api_client: AsyncClient, db_session: AsyncSession
 ) -> None:
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
     await api_client.post(
@@ -628,7 +628,7 @@ async def test_a_fresh_login_works_after_logout_all(
     The new token carries the bumped version, so it validates.
     """
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     old = await login(api_client, user.email)
     await api_client.post(LOGOUT_ALL, headers=auth_header(old["access_token"]))
@@ -651,7 +651,7 @@ async def test_token_payload_contains_no_secrets(
     the token could.
     """
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
 
@@ -663,7 +663,7 @@ async def test_token_payload_contains_no_secrets(
     assert "password" not in payload
     assert "password_hash" not in payload
     assert payload["type"] == "access"
-    assert payload["role"] == "technician"
+    assert payload["role"] == "engineer"
     assert payload["ver"] == 1
 
 
@@ -672,7 +672,7 @@ async def test_refresh_token_carries_no_role_claim(
 ) -> None:
     """A long-lived, readable credential should carry the bare minimum."""
     user = await create_user_directly(
-        db_session, email=EMAIL, role=UserRole.TECHNICIAN
+        db_session, email=EMAIL, role=UserRole.ENGINEER
     )
     tokens = await login(api_client, user.email)
 

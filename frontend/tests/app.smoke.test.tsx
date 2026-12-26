@@ -65,9 +65,9 @@ describe('application shell', () => {
   })
 
   it('sends a signed-out visitor from a deep link to the login page', () => {
-    // Also proves the asset routes are wired: an unknown path would have been
+    // Also proves the service routes are wired: an unknown path would have been
     // swallowed by the catch-all instead.
-    renderApp('/assets/14')
+    renderApp('/services/14')
 
     expect(screen.getByRole('heading', { name: /sign in/i })).toBeInTheDocument()
   })

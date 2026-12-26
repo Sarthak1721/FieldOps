@@ -9,6 +9,8 @@ tests rather than being left to luck.
 import logging
 
 from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 from app.factory import create_app
 
@@ -62,3 +64,16 @@ def test_create_app_can_be_called_repeatedly_without_side_effects() -> None:
     assert list(root.handlers) == before
 
 
+def test_a_database_failure_is_still_a_500() -> None:
+    """A value the database cannot hold is the client's mistake, and a 422. The
+    handler that decides so must not blame the client for ours as well."""
+    app = create_app()
+
+    @app.get("/broken")
+    async def broken() -> None:
+        raise OperationalError("SELECT 1", {}, Exception("connection lost"))
+
+    response = TestClient(app, raise_server_exceptions=False).get("/broken")
+
+    assert response.status_code == 500
+    assert "connection lost" not in response.text

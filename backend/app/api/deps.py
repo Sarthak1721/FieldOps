@@ -3,7 +3,7 @@
 Routers do not construct services. Services do not construct repositories.
 Each declares what it needs and FastAPI assembles the chain per request:
 
-    get_db  ->  get_asset_repository  ->  get_asset_service  ->  route
+    get_db  ->  get_service_repository  ->  get_service_catalog  ->  route
 
 That indirection is what makes every layer independently replaceable in a
 test. It is also the "D" in SOLID made concrete: high-level code depends on
@@ -30,18 +30,18 @@ from app.core.exceptions import (
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.db.session import get_db
 from app.models.user import User, UserRole
-from app.repositories.asset import AssetRepository
-from app.repositories.inspection import InspectionRepository
-from app.repositories.manual import ManualRepository
+from app.repositories.guide import GuideRepository
+from app.repositories.incident import IncidentRepository
+from app.repositories.service import ServiceRepository
 from app.repositories.token import RevokedTokenRepository
 from app.repositories.user import UserRepository
-from app.schemas.sorting import AssetSortField, SortOrder
-from app.services.asset import AssetService
+from app.schemas.sorting import ServiceSortField, SortOrder
 from app.services.auth import AuthService
+from app.services.catalog import ServiceCatalog
 from app.services.embedding import get_embedding_model
-from app.services.inspection import InspectionService
+from app.services.guide import GuideService
+from app.services.incident import IncidentService
 from app.services.llm import LLMClient, LLMUnavailableError, build_llm_client
-from app.services.manual import ManualService
 from app.services.rag import RAGService
 
 logger = logging.getLogger(__name__)
@@ -51,67 +51,63 @@ logger = logging.getLogger(__name__)
 DbSession = Annotated[AsyncSession, Depends(get_db)]
 
 
-def get_asset_repository(session: DbSession) -> AssetRepository:
+def get_service_repository(session: DbSession) -> ServiceRepository:
     """Build a repository bound to this request's session."""
-    return AssetRepository(session)
+    return ServiceRepository(session)
 
 
-def get_asset_service(
-    repository: Annotated[AssetRepository, Depends(get_asset_repository)],
+def get_incident_repository(session: DbSession) -> IncidentRepository:
+    return IncidentRepository(session)
+
+
+def get_service_catalog(
+    repository: Annotated[ServiceRepository, Depends(get_service_repository)],
+    incidents: Annotated[IncidentRepository, Depends(get_incident_repository)],
     session: DbSession,
-) -> AssetService:
-    """Build a service bound to this request's repository and session.
+) -> ServiceCatalog:
+    """Build the catalog, bound to this request's repositories and session.
 
-    Both parameters resolve to the SAME session object, because FastAPI
-    caches each dependency per request by default. That matters enormously:
-    if the repository and the service held different sessions, the service
-    would commit a transaction that did not contain the repository's writes.
+    Every parameter resolves to the SAME session object, because FastAPI
+    caches each dependency per request by default. That matters enormously: if
+    the repositories and the catalog held different sessions, the catalog
+    would commit a transaction that did not contain the repositories' writes.
     """
-    return AssetService(repository, session)
+    return ServiceCatalog(repository, incidents, session)
 
 
-AssetServiceDep = Annotated[AssetService, Depends(get_asset_service)]
+ServiceCatalogDep = Annotated[ServiceCatalog, Depends(get_service_catalog)]
 
 
-def get_inspection_repository(session: DbSession) -> InspectionRepository:
-    return InspectionRepository(session)
-
-
-def get_inspection_service(
-    repository: Annotated[
-        InspectionRepository, Depends(get_inspection_repository)
-    ],
-    assets: Annotated[AssetRepository, Depends(get_asset_repository)],
+def get_incident_service(
+    repository: Annotated[IncidentRepository, Depends(get_incident_repository)],
+    services: Annotated[ServiceRepository, Depends(get_service_repository)],
     session: DbSession,
-) -> InspectionService:
-    """Wire a service that needs TWO repositories.
+) -> IncidentService:
+    """Wire business rules that need TWO repositories.
 
-    Both resolve to the same session, because FastAPI caches each dependency
-    per request. That is essential rather than incidental: if the inspection
-    and asset repositories held different sessions, the service could not
-    write an inspection and update its asset's status in one transaction.
+    Sharing one session is essential rather than incidental here: it is what
+    lets "resolve the incident" and "mark its service healthy" be a single
+    transaction.
     """
-    return InspectionService(repository, assets, session)
+    return IncidentService(repository, services, session)
 
 
-InspectionServiceDep = Annotated[
-    InspectionService, Depends(get_inspection_service)
-]
+IncidentServiceDep = Annotated[IncidentService, Depends(get_incident_service)]
 
 #: Routes occasionally need settings directly (upload size limits).
 SettingsDep = Annotated[Settings, Depends(get_settings)]
 
 
-def get_manual_repository(session: DbSession) -> ManualRepository:
-    return ManualRepository(session)
+def get_guide_repository(session: DbSession) -> GuideRepository:
+    return GuideRepository(session)
 
 
-def get_manual_service(
-    repository: Annotated[ManualRepository, Depends(get_manual_repository)],
-    assets: Annotated[AssetRepository, Depends(get_asset_repository)],
+def get_guide_service(
+    repository: Annotated[GuideRepository, Depends(get_guide_repository)],
+    services: Annotated[ServiceRepository, Depends(get_service_repository)],
     session: DbSession,
     settings: SettingsDep,
-) -> ManualService:
+) -> GuideService:
     """The embedding model is fetched via its own lru_cache, not injected.
 
     It is a PROCESS-level singleton holding ~100MB of loaded weights, not a
@@ -119,12 +115,12 @@ def get_manual_service(
     dependency graph. Tests override the model on the service instance
     directly, which is simpler than threading a fake through FastAPI.
     """
-    return ManualService(
-        repository, assets, get_embedding_model(), session, settings
+    return GuideService(
+        repository, services, get_embedding_model(), session, settings
     )
 
 
-ManualServiceDep = Annotated[ManualService, Depends(get_manual_service)]
+GuideServiceDep = Annotated[GuideService, Depends(get_guide_service)]
 
 
 @lru_cache
@@ -160,11 +156,11 @@ def get_llm_client() -> LLMClient:
 
 
 def get_rag_service(
-    manuals: ManualServiceDep,
+    guides: GuideServiceDep,
     llm: Annotated[LLMClient, Depends(get_llm_client)],
     settings: SettingsDep,
 ) -> RAGService:
-    return RAGService(manuals, llm, settings)
+    return RAGService(guides, llm, settings)
 
 
 RAGServiceDep = Annotated[RAGService, Depends(get_rag_service)]
@@ -212,8 +208,8 @@ class SortParams:
     def __init__(
         self,
         sort_by: Annotated[
-            AssetSortField, Query(description="Column to sort by.")
-        ] = AssetSortField.CREATED_AT,
+            ServiceSortField, Query(description="Column to sort by.")
+        ] = ServiceSortField.CREATED_AT,
         sort_order: Annotated[
             SortOrder, Query(description="Sort direction.")
         ] = SortOrder.DESC,
@@ -318,7 +314,7 @@ def require_role(*allowed: UserRole) -> Callable[[User], User]:
         the code that loads data.
 
     ROLES ARE LISTED EXPLICITLY, never compared by ordering. Writing
-    `if user.role >= UserRole.SUPERVISOR` looks tidy and breaks the moment
+    `if user.role >= UserRole.LEAD` looks tidy and breaks the moment
     someone inserts a role in the middle of the enum — silently granting or
     revoking access with no code change at the call site.
     """
@@ -349,14 +345,14 @@ def require_role(*allowed: UserRole) -> Callable[[User], User]:
 # there is no implicit "and above".
 CurrentAdmin = Annotated[User, Depends(require_role(UserRole.ADMIN))]
 
-CurrentSupervisor = Annotated[
-    User, Depends(require_role(UserRole.SUPERVISOR, UserRole.ADMIN))
+CurrentLead = Annotated[
+    User, Depends(require_role(UserRole.LEAD, UserRole.ADMIN))
 ]
 
 AnyAuthenticatedUser = Annotated[
     User,
     Depends(
-        require_role(UserRole.TECHNICIAN, UserRole.SUPERVISOR, UserRole.ADMIN)
+        require_role(UserRole.ENGINEER, UserRole.LEAD, UserRole.ADMIN)
     ),
 ]
 

@@ -77,7 +77,7 @@ class AuthService:
         try:
             await self._session.commit()
         except IntegrityError as exc:
-            # Same TOCTOU race as asset tags: another request can insert
+            # Same TOCTOU race as service slugs: another request can insert
             # between our SELECT and our INSERT. The partial unique index is
             # the real guarantee; the pre-check only buys a nicer message.
             await self._session.rollback()

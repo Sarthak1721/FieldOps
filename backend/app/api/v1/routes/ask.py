@@ -16,7 +16,7 @@ router = APIRouter(tags=["ask"])
     "/ask",
     response_model=AskResponse,
     status_code=status.HTTP_200_OK,
-    summary="Ask a question answered from uploaded manuals",
+    summary="Ask a question answered from uploaded guides",
     responses={
         422: {"description": "The question could not be processed."},
         429: {"description": "Too many questions. See Retry-After."},
@@ -28,10 +28,10 @@ async def ask(
     service: RAGServiceDep,
     current_user: AskingUser,
 ) -> AskResponse:
-    """Answer a question using ONLY the indexed manuals.
+    """Answer a question using ONLY the indexed guides.
 
     Any authenticated user may ask, up to a limit per person. Reading the
-    documentation is the core thing a technician needs the system for, and
+    documentation is the core thing an engineer needs the system for, and
     this is documentation reading with the searching done for them — but each
     answer is also a paid LLM call.
 
@@ -44,7 +44,7 @@ async def ask(
 
     answer = await service.ask(
         payload.question,
-        asset_id=payload.asset_id,
+        service_id=payload.service_id,
     )
 
     # Only the sources the model ACTUALLY cited become citations. Returning
@@ -54,8 +54,8 @@ async def ask(
     citations = [
         Citation(
             number=number,
-            manual_id=hit.manual_id,
-            manual_title=hit.manual_title,
+            guide_id=hit.guide_id,
+            guide_title=hit.guide_title,
             page_number=hit.page_number,
             excerpt=hit.content[:500],
             similarity=round(hit.similarity, 4),

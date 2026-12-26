@@ -1,13 +1,16 @@
-import { humanise } from '../features/assets/types'
+import { humanise } from '../features/services/types'
 
 /**
  * Colour-coded status pills.
  *
  * COLOUR IS NEVER THE ONLY SIGNAL. Every badge carries its text, so the
- * meaning survives a monochrome print, a screenshot in a report, and the
- * ~8% of men with red-green colour vision deficiency — who are exactly the
- * population working in industrial maintenance. Colour is an accelerator for
- * people who can use it, not the message.
+ * meaning survives a screenshot in a report, a phone at its lowest brightness
+ * at 3 a.m., and the ~8% of men with red-green colour vision deficiency.
+ * Colour is an accelerator for people who can use it, not the message.
+ *
+ * AND IT IS KEPT FOR THINGS THAT ARE WRONG RIGHT NOW. A service's importance
+ * used to have a red pill for "critical" too, so a list of perfectly healthy
+ * services looked like an emergency. That one is plain text now.
  */
 
 const TONES = {
@@ -22,7 +25,7 @@ type Tone = keyof typeof TONES
 function Pill({ tone, children }: { tone: Tone; children: string }) {
   return (
     <span
-      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ring-1 ring-inset ${TONES[tone]}`}
+      className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap ring-1 ring-inset ${TONES[tone]}`}
     >
       {children}
     </span>
@@ -30,32 +33,20 @@ function Pill({ tone, children }: { tone: Tone; children: string }) {
 }
 
 const STATUS_TONE: Record<string, Tone> = {
-  operational: 'green',
-  under_maintenance: 'amber',
-  decommissioned: 'slate',
+  healthy: 'green',
+  down: 'red',
+  retired: 'slate',
 }
 
-const CRITICALITY_TONE: Record<string, Tone> = {
-  low: 'slate',
-  medium: 'slate',
-  high: 'amber',
+const SEVERITY_TONE: Record<string, Tone> = {
+  warning: 'amber',
   critical: 'red',
-}
-
-const RESULT_TONE: Record<string, Tone> = {
-  pass: 'green',
-  needs_attention: 'amber',
-  fail: 'red',
 }
 
 export function StatusBadge({ value }: { value: string }) {
   return <Pill tone={STATUS_TONE[value] ?? 'slate'}>{humanise(value)}</Pill>
 }
 
-export function CriticalityBadge({ value }: { value: string }) {
-  return <Pill tone={CRITICALITY_TONE[value] ?? 'slate'}>{humanise(value)}</Pill>
-}
-
-export function ResultBadge({ value }: { value: string }) {
-  return <Pill tone={RESULT_TONE[value] ?? 'slate'}>{humanise(value)}</Pill>
+export function SeverityBadge({ value }: { value: string }) {
+  return <Pill tone={SEVERITY_TONE[value] ?? 'slate'}>{humanise(value)}</Pill>
 }

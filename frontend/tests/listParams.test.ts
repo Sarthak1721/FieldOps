@@ -9,8 +9,8 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { pageFromOffset, parseListParams } from '../src/features/assets/listParams'
-import { PAGE_SIZE } from '../src/features/assets/types'
+import { pageFromOffset, parseListParams } from '../src/features/services/listParams'
+import { PAGE_SIZE } from '../src/features/services/types'
 
 const parse = (query: string) => parseListParams(new URLSearchParams(query))
 
@@ -19,7 +19,7 @@ describe('parseListParams', () => {
     expect(parse('')).toEqual({
       search: undefined,
       status: undefined,
-      asset_type: undefined,
+      service_type: undefined,
       sort_by: 'created_at',
       sort_order: 'desc',
       limit: PAGE_SIZE,
@@ -28,12 +28,12 @@ describe('parseListParams', () => {
   })
 
   it('reads valid filters', () => {
-    const params = parse('q=pump&status=operational&type=valve&sort=tag&order=asc')
+    const params = parse('q=checkout&status=down&type=database&sort=slug&order=asc')
 
-    expect(params.search).toBe('pump')
-    expect(params.status).toBe('operational')
-    expect(params.asset_type).toBe('valve')
-    expect(params.sort_by).toBe('tag')
+    expect(params.search).toBe('checkout')
+    expect(params.status).toBe('down')
+    expect(params.service_type).toBe('database')
+    expect(params.sort_by).toBe('slug')
     expect(params.sort_order).toBe('asc')
   })
 
@@ -65,7 +65,7 @@ describe('parseListParams', () => {
   })
 
   it('trims the search term', () => {
-    expect(parse('q=%20pump%20').search).toBe('pump')
+    expect(parse('q=%20checkout%20').search).toBe('checkout')
   })
 
   it('never produces a negative offset', () => {
@@ -75,9 +75,12 @@ describe('parseListParams', () => {
     expect(parse('page=-5').offset).toBe(0)
   })
 
-  it('survives a non-numeric page', () => {
+  it('survives a page that is not a whole number', () => {
     expect(parse('page=abc').offset).toBe(0)
     expect(parse('page=NaN').offset).toBe(0)
+    // 1.5 used to become offset 10, and 1.51 offset 10.2, which is a 422.
+    expect(parse('page=1.5').offset).toBe(0)
+    expect(parse('page=1e300').offset).toBe(0)
   })
 
   it('computes the offset from the page', () => {

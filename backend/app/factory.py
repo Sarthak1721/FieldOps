@@ -57,7 +57,7 @@ async def lifespan(app: FastAPI):
     # Log the SAFE uri — the one with the password masked.
     logger.info("Database target: %s", settings.safe_database_uri)
 
-    # NO CLEANING UP OF HALF-FINISHED MANUALS HERE. Only the worker knows
+    # NO CLEANING UP OF HALF-FINISHED GUIDES HERE. Only the worker knows
     # whether one is being processed right now, so only the worker may decide
     # that it was abandoned. Restarting the API does not interrupt anything.
 
@@ -94,7 +94,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.PROJECT_NAME,
         version=settings.APP_VERSION,
-        description="Industrial asset inspection & maintenance assistant.",
+        description="Incidents, and guides that answer with their sources.",
         docs_url=settings.docs_url,       # None in production
         redoc_url=None,                   # one docs UI is enough
         lifespan=lifespan,

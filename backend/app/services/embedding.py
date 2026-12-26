@@ -6,9 +6,9 @@ A function from text to a fixed-length list of floats, where SIMILAR MEANING
 produces NEARBY vectors. That is the entire trick, and it is why semantic
 search works where keyword search fails:
 
-    "bearing running hot"        ─┐
-    "elevated bearing temperature"├─ close together in vector space
-    "excessive heat at the shaft" ┘   despite sharing almost no words
+    "the pod keeps restarting"     ─┐
+    "container in a crash loop"     ├─ close together in vector space
+    "process exits, then comes back"┘   despite sharing almost no words
 
     "invoice payment terms"       ── far away
 
@@ -116,7 +116,7 @@ class EmbeddingModel:
         embed_documents is SYNCHRONOUS, CPU-bound ONNX inference. Calling it
         inside an `async def` does not make it concurrent — it seizes the
         event loop thread and holds it until every vector is computed. While
-        that runs, the process serves NOTHING: no logins, no asset reads, no
+        that runs, the process serves NOTHING: no logins, no service reads, no
         other uploads, and no health checks.
 
         Measured on a 60-page upload, against the liveness probe that

@@ -39,8 +39,18 @@ export function EmptyState({
   )
 }
 
+/** For an address that cannot be right, like /services/abc. */
+export function NotFound() {
+  return (
+    <EmptyState
+      title="There is nothing at this address"
+      hint="Part of the link may be missing."
+    />
+  )
+}
+
 /**
- * Turn an error into something a technician can act on.
+ * Turn an error into something an engineer can act on.
  *
  * The rules encode what each status actually MEANS to the person reading it,
  * which is the only useful axis:
@@ -82,6 +92,22 @@ export function ErrorState({
   )
 }
 
+/**
+ * What the server said about each field, so that a form can show it where the
+ * mistake is instead of in a banner the reader then has to match up.
+ */
+export function fieldErrors(error: unknown): Record<string, string> {
+  if (!(error instanceof ApiError) || error.code !== 'validation_error') return {}
+  if (!Array.isArray(error.details)) return {}
+
+  const found: Record<string, string> = {}
+  for (const { field, message } of error.details as { field: string; message: string }[]) {
+    // Pydantic puts this in front of messages that we wrote ourselves.
+    found[field] ??= message.replace(/^Value error, /, '')
+  }
+  return found
+}
+
 export function describeError(error: unknown): {
   message: string
   retryable: boolean
@@ -120,8 +146,18 @@ export function describeError(error: unknown): {
     return { message: error.message, retryable: true }
   }
 
-  // 422 and 409 carry a specific, human-written message from the backend.
-  // Passing it through beats paraphrasing it into something vaguer.
+  // The one 422 whose message says nothing: "Request payload failed
+  // validation." What was wrong is in the details, one entry per field.
+  const problems = Object.entries(fieldErrors(error))
+  if (problems.length > 0) {
+    return {
+      message: problems.map(([field, problem]) => `${field}: ${problem}`).join(' '),
+      retryable: false,
+    }
+  }
+
+  // Every other 422, and a 409, carries a specific, human-written message from
+  // the backend. Passing it through beats paraphrasing it into something vaguer.
   if (error.status === 422 || error.status === 409) {
     return { message: error.message, retryable: false }
   }

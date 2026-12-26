@@ -72,14 +72,14 @@ WORKDIR /app
 # no change in content.
 COPY --chown=fieldops:fieldops . .
 
-# Where uploaded manuals land. Created and chowned here so the directory
+# Where uploaded guides land. Created and chowned here so the directory
 # exists and is writable before the process drops to a non-root user.
 #
 # Deliberately NO `VOLUME` instruction. It looks like documentation and
 # behaves like a trap: any `docker run` without an explicit `-v` then creates
 # an ANONYMOUS volume, which accumulates invisibly and holds data nobody can
 # find. Compose declares the named volume instead, where it is readable.
-RUN mkdir -p /app/storage/manuals && chown -R fieldops:fieldops /app/storage
+RUN mkdir -p /app/storage/guides && chown -R fieldops:fieldops /app/storage
 
 USER fieldops
 

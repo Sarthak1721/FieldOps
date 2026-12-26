@@ -33,9 +33,9 @@ class UserCreate(BaseModel):
     )
 
     # Defaults to the LEAST privileged role. Security defaults must fail
-    # closed: forget to send this field and you get a technician, never an
+    # closed: forget to send this field and you get an engineer, never an
     # admin.
-    role: UserRole = Field(default=UserRole.TECHNICIAN)
+    role: UserRole = Field(default=UserRole.ENGINEER)
 
     @field_validator("email")
     @classmethod

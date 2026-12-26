@@ -46,7 +46,7 @@ class LLMResponse:
 
         Worth surfacing: a truncated answer is often still plausible-looking,
         so it can be mistaken for a complete one. Silently returning half an
-        instruction to a technician is a real hazard.
+        instruction to an engineer is a real hazard.
         """
         return self.stop_reason == "max_tokens"
 

@@ -8,12 +8,13 @@ Usage:
     python seed.py            # from the host, with .env configured
     docker compose exec api python seed.py   # inside Docker
 
-Idempotent: skips any record that already exists (matched by email or tag).
+Idempotent: skips any record that already exists (matched by email or slug).
 """
 
 import asyncio
 import logging
 import sys
+from datetime import datetime, timedelta, timezone
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(message)s")
 logger = logging.getLogger(__name__)
@@ -27,7 +28,13 @@ async def main() -> None:
     from app.core.config import get_settings
     from app.core.security import hash_password
     from app.db.session import dispose_engine, get_sessionmaker
-    from app.models.asset import Asset
+    from app.models.incident import Incident, IncidentSeverity, IncidentStatus
+    from app.models.service import (
+        Service,
+        ServiceCriticality,
+        ServiceStatus,
+        ServiceType,
+    )
     from app.models.user import User, UserRole
 
     settings = get_settings()
@@ -76,16 +83,16 @@ async def main() -> None:
                 "password": "admin123",
             },
             {
-                "email": "supervisor@fieldops.dev",
-                "full_name": "Jane Supervisor",
-                "role": UserRole.SUPERVISOR,
-                "password": "super123",
+                "email": "lead@fieldops.dev",
+                "full_name": "Asha Rao",
+                "role": UserRole.LEAD,
+                "password": "lead1234",
             },
             {
-                "email": "tech@fieldops.dev",
-                "full_name": "Mike Technician",
-                "role": UserRole.TECHNICIAN,
-                "password": "tech1234",
+                "email": "engineer@fieldops.dev",
+                "full_name": "Ravi Kumar",
+                "role": UserRole.ENGINEER,
+                "password": "engineer123",
             },
         ]
 
@@ -114,67 +121,126 @@ async def main() -> None:
 
         await session.commit()
 
-        # ── Assets ────────────────────────────────────────────────────
-        assets = [
-            {
-                "tag": "PUMP-001",
-                "name": "Main Coolant Pump",
-                "asset_type": "pump",
-                "location": "Building A, Bay 3",
-                "manufacturer": "Grundfos",
-                "model_number": "CR 32-2",
-                "serial_number": "GF-2024-88412",
-                "criticality": "high",
-            },
-            {
-                "tag": "COMP-001",
-                "name": "Air Compressor Unit 1",
-                "asset_type": "compressor",
-                "location": "Utility Room B",
-                "manufacturer": "Atlas Copco",
-                "model_number": "GA 37",
-                "serial_number": "AC-2023-55210",
-                "criticality": "medium",
-            },
-            {
-                # "conveyor" is not one of AssetType's members (see
-                # app/models/asset.py) — the DB enum only has pump, compressor,
-                # valve, motor, heat_exchanger, turbine. This entry used to
-                # crash the whole asset-seeding block on insert.
-                "tag": "MOTOR-001",
-                "name": "Assembly Line Drive Motor",
-                "asset_type": "motor",
-                "location": "Production Hall, Line 2",
-                "manufacturer": "Hytrol",
-                "model_number": "EZLogic 24",
-                "serial_number": "HY-2022-10045",
-                "criticality": "high",
-            },
-            {
-                "tag": "PUMP-002",
-                "name": "Boiler Feed Pump",
-                "asset_type": "pump",
-                "location": "Boiler Room",
-                "manufacturer": "KSB",
-                "model_number": "Etanorm 50-200",
-                "serial_number": "KSB-2024-33109",
-                "criticality": "critical",
-            },
+        people = {
+            user.email: user
+            for user in (
+                await session.execute(
+                    select(User).where(User.email.in_([u["email"] for u in users]))
+                )
+            ).scalars()
+        }
+        engineer = people["engineer@fieldops.dev"]
+        lead = people["lead@fieldops.dev"]
+
+        # ── Services ────────────────────────────────────────────────────
+        #
+        # Each comes with the incident that makes it worth looking at: one
+        # that is on fire, one that somebody is on, one that is history, and
+        # one with nothing wrong. An empty list demonstrates nothing.
+        now = datetime.now(timezone.utc)
+        demo = [
+            (
+                Service(
+                    slug="checkout-api",
+                    name="Checkout API",
+                    service_type=ServiceType.API,
+                    criticality=ServiceCriticality.CRITICAL,
+                    team="Payments",
+                    url="https://api.example.com/checkout",
+                    # Down because of the incident below. The API would have
+                    # done this itself; writing rows directly skips that rule.
+                    status=ServiceStatus.DOWN,
+                ),
+                Incident(
+                    title="Checkout returns 502 for every order",
+                    description=(
+                        "Started right after the last deploy. The load balancer "
+                        "says it has no healthy backends."
+                    ),
+                    severity=IncidentSeverity.CRITICAL,
+                    status=IncidentStatus.OPEN,
+                    opened_at=now - timedelta(minutes=12),
+                    opened_by_id=engineer.id,
+                ),
+            ),
+            (
+                Service(
+                    slug="orders-db",
+                    name="Orders database",
+                    service_type=ServiceType.DATABASE,
+                    criticality=ServiceCriticality.CRITICAL,
+                    team="Platform",
+                    status=ServiceStatus.HEALTHY,
+                ),
+                Incident(
+                    title="Disk is 85% full and still growing",
+                    severity=IncidentSeverity.WARNING,
+                    status=IncidentStatus.ACKNOWLEDGED,
+                    opened_at=now - timedelta(hours=3),
+                    opened_by_id=lead.id,
+                    acknowledged_at=now - timedelta(hours=2, minutes=50),
+                    acknowledged_by_id=engineer.id,
+                ),
+            ),
+            (
+                Service(
+                    slug="storefront",
+                    name="Storefront",
+                    service_type=ServiceType.WEBSITE,
+                    criticality=ServiceCriticality.HIGH,
+                    team="Web",
+                    url="https://shop.example.com",
+                    status=ServiceStatus.HEALTHY,
+                ),
+                Incident(
+                    title="Home page is blank after the release",
+                    severity=IncidentSeverity.CRITICAL,
+                    status=IncidentStatus.RESOLVED,
+                    opened_at=now - timedelta(days=1, minutes=26),
+                    opened_by_id=engineer.id,
+                    acknowledged_at=now - timedelta(days=1, minutes=22),
+                    acknowledged_by_id=lead.id,
+                    resolved_at=now - timedelta(days=1),
+                    resolved_by_id=lead.id,
+                    resolution=(
+                        "Rolled back to the previous release. The new one was "
+                        "built without its API address."
+                    ),
+                ),
+            ),
+            (
+                Service(
+                    slug="email-queue",
+                    name="Email queue",
+                    service_type=ServiceType.QUEUE,
+                    criticality=ServiceCriticality.MEDIUM,
+                    team="Platform",
+                    status=ServiceStatus.HEALTHY,
+                ),
+                None,
+            ),
         ]
 
-        for a in assets:
+        for service, incident in demo:
+            # Deleted ones count: somebody removed it on purpose, and running
+            # this again must not bring it back. There can be several, hence
+            # the limit.
             existing = (
                 await session.execute(
-                    select(Asset).where(Asset.tag == a["tag"])
+                    select(Service.id).where(Service.slug == service.slug).limit(1)
                 )
             ).scalar_one_or_none()
 
             if existing:
-                logger.info("Asset %s already exists, skipping", a["tag"])
+                logger.info("Service %s already exists, skipping", service.slug)
                 continue
 
-            session.add(Asset(**a))
-            logger.info("Created asset %s", a["tag"])
+            session.add(service)
+            await session.flush()   # gives the service its id
+            if incident is not None:
+                incident.service_id = service.id
+                session.add(incident)
+            logger.info("Created service %s", service.slug)
 
         await session.commit()
 
@@ -185,9 +251,9 @@ async def main() -> None:
         "──────────────────────────────────────────────\n"
         "  Seed complete. You can now log in with:\n"
         "\n"
-        "  Admin:       admin@fieldops.dev / admin123\n"
-        "  Supervisor:  supervisor@fieldops.dev / super123\n"
-        "  Technician:  tech@fieldops.dev / tech1234\n"
+        "  Admin:      admin@fieldops.dev / admin123\n"
+        "  Lead:       lead@fieldops.dev / lead1234\n"
+        "  Engineer:   engineer@fieldops.dev / engineer123\n"
         "──────────────────────────────────────────────\n"
     )
 

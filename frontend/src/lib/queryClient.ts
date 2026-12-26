@@ -31,7 +31,7 @@ export const queryClient = new QueryClient({
       refetchOnWindowFocus: false,
     },
     mutations: {
-      // Mutations are NOT idempotent — a retried POST creates two assets.
+      // Mutations are NOT idempotent — a retried POST creates two services.
       // Retrying reads is safe; retrying writes is a data bug.
       retry: false,
     },

@@ -83,12 +83,12 @@ services:
       - "8000:8000"
 
     volumes:
-      # Uploaded manuals survive a rebuild. Without this every
+      # Uploaded guides survive a rebuild. Without this every
       # `docker compose up --build` silently discards every PDF while leaving
-      # the manual ROWS in the database — so the API reports "ready" for
+      # the guide ROWS in the database — so the API reports "ready" for
       # documents that no longer exist, and every answer grounded in them
       # quietly stops working.
-      - fieldops_manuals:/app/storage
+      - fieldops_guides:/app/storage
 
     depends_on:
       db:
@@ -120,7 +120,7 @@ services:
 
   worker:
     # The same image as the API with a different command. It reads and indexes
-    # uploaded manuals, so that work never slows down a web request. See
+    # uploaded guides, so that work never slows down a web request. See
     # backend/app/worker.py.
     build:
       context: ./backend
@@ -136,9 +136,9 @@ services:
 
     volumes:
       # THE SAME VOLUME AS THE API, which writes the PDFs this reads. With a
-      # volume of its own every manual would fail with "Stored file is
+      # volume of its own every guide would fail with "Stored file is
       # missing", and nothing in the API would look wrong.
-      - fieldops_manuals:/app/storage
+      - fieldops_guides:/app/storage
 
     depends_on:
       api:
@@ -153,7 +153,7 @@ services:
       # this container, so it would report a working worker as unhealthy.
       disable: true
 
-    # Asked to stop, it finishes the manual it is on. The default 10 seconds
+    # Asked to stop, it finishes the guide it is on. The default 10 seconds
     # is too short for a long one, and being killed halfway marks it failed.
     stop_grace_period: 60s
 
@@ -177,4 +177,4 @@ services:
 
 volumes:
   fieldops_pgdata:
-  fieldops_manuals:
+  fieldops_guides:

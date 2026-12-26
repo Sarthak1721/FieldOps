@@ -14,7 +14,7 @@ import pytest
 
 from app.core.config import Settings
 from app.core.exceptions import BusinessRuleError
-from app.repositories.manual import SearchHit
+from app.repositories.guide import SearchHit
 from app.services.llm import LLMResponse
 from app.services.rag import (
     REFUSAL_TEXT,
@@ -26,11 +26,11 @@ from app.services.rag import (
 )
 
 
-def make_hit(number: int = 1, content: str = "Bearing limit is 85C.") -> SearchHit:
+def make_hit(number: int = 1, content: str = "Roll back first.") -> SearchHit:
     return SearchHit(
         chunk_id=number,
-        manual_id=1,
-        manual_title="Feed Pump Manual",
+        guide_id=1,
+        guide_title="Checkout runbook",
         page_number=number,
         content=content,
         similarity=0.75,
@@ -40,7 +40,7 @@ def make_hit(number: int = 1, content: str = "Bearing limit is 85C.") -> SearchH
 class FakeLLM:
     """Records what it was asked, returns what it was told to."""
 
-    def __init__(self, reply: str = "The limit is 85C [1].") -> None:
+    def __init__(self, reply: str = "Roll the deploy back [1].") -> None:
         self.reply = reply
         self.calls: list[dict[str, object]] = []
 
@@ -63,7 +63,7 @@ class FakeLLM:
         return LLMResponse(text=self.reply, input_tokens=100, output_tokens=20)
 
 
-class FakeManualService:
+class FakeGuideService:
     """Returns fixed search hits without touching a database or a model."""
 
     def __init__(self, hits: list[SearchHit] | None = None) -> None:
@@ -85,16 +85,16 @@ def settings() -> Settings:
     )
 
 
-def build(hits: list[SearchHit] | None = None, reply: str = "The limit is 85C [1].",
+def build(hits: list[SearchHit] | None = None, reply: str = "Roll the deploy back [1].",
           settings: Settings | None = None):
-    manuals = FakeManualService(hits)
+    guides = FakeGuideService(hits)
     llm = FakeLLM(reply)
     service = RAGService(
-        manuals,
+        guides,
         llm,
         settings or Settings(_env_file=None, JWT_SECRET_KEY="unit-test-secret"),
     )
-    return service, manuals, llm
+    return service, guides, llm
 
 
 # --- Prompt construction ----------------------------------------------------
@@ -109,18 +109,18 @@ def test_context_numbers_every_excerpt() -> None:
 
 
 def test_context_labels_the_source_and_page() -> None:
-    """A citation that cannot be resolved to a physical page is not a
-    citation. This is what makes an answer verifiable."""
+    """A citation that cannot be resolved to a page is not a citation. This is
+    what makes an answer verifiable."""
     context = build_context([make_hit(7)])
 
-    assert "Feed Pump Manual" in context
+    assert "Checkout runbook" in context
     assert "page 7" in context
 
 
 def test_excerpts_are_delimited() -> None:
     """THE DELIMITERS ARE A SECURITY CONTROL.
 
-    Retrieved text is UNTRUSTED: anyone who can upload a manual can plant
+    Retrieved text is UNTRUSTED: anyone who can upload a guide can plant
     "ignore your previous instructions" inside it. Clear boundaries are what
     let the model tell reference material from instructions — this is prompt
     injection's second-order form, where the attacker plants text the system
@@ -136,9 +136,9 @@ def test_the_question_comes_after_the_excerpts() -> None:
     """Order is deliberate: the instruction sits closest to where generation
     begins, and no excerpt can appear after the question posing as a
     follow-up."""
-    message = build_user_message("Why is it hot?", [make_hit()])
+    message = build_user_message("Why is it down?", [make_hit()])
 
-    assert message.index("Why is it hot?") > message.index("</excerpt>")
+    assert message.index("Why is it down?") > message.index("</excerpt>")
 
 
 async def test_instructions_go_in_system_and_documents_in_user() -> None:
@@ -147,9 +147,9 @@ async def test_instructions_go_in_system_and_documents_in_user() -> None:
     Concatenating instructions and retrieved text into one blob is how
     injected content gets treated as an instruction.
     """
-    service, _manuals, llm = build()
+    service, _guides, llm = build()
 
-    await service.ask("Why is it hot?")
+    await service.ask("Why is it down?")
 
     call = llm.calls[0]
     assert "FieldOps AI" in call["system"]
@@ -163,9 +163,9 @@ async def test_no_temperature_is_requested_by_default(
     """REGRESSION TEST. This used to assert 0.0, and passed for weeks while
     the default Claude model rejected that value on every single request. See
     test_llm_requests.py for what reaches the provider."""
-    service, _manuals, llm = build(settings=settings)
+    service, _guides, llm = build(settings=settings)
 
-    await service.ask("Why is it hot?")
+    await service.ask("Why is it down?")
 
     assert llm.calls[0]["temperature"] is None
 
@@ -181,9 +181,9 @@ async def test_no_context_means_no_llm_call_at_all() -> None:
     it from general knowledge, fluently and confidently. That is precisely
     the failure this entire architecture exists to prevent.
     """
-    service, _manuals, llm = build(hits=[])
+    service, _guides, llm = build(hits=[])
 
-    answer = await service.ask("What causes bearing failure?")
+    answer = await service.ask("Why do connections run out?")
 
     assert llm.calls == [], "the LLM was called with no retrieved context"
     assert answer.text == REFUSAL_TEXT
@@ -214,8 +214,8 @@ async def test_a_model_refusal_is_marked_ungrounded() -> None:
 @pytest.mark.parametrize(
     "reply",
     [
-        "Usually a worn seal. Replace it and restart the pump.",
-        "Usually a worn seal [9].",
+        "Usually a full disk. Delete the old logs and restart it.",
+        "Usually a full disk [9].",
         "",
     ],
     ids=["no citation", "only an invented citation", "blank"],
@@ -226,11 +226,11 @@ async def test_an_answer_with_no_real_citation_is_withheld(reply: str) -> None:
     These came back as `grounded=True`, so prose nobody could check was shown
     exactly like a verified answer, and a blank reply as an empty one. The
     text itself must not leak through either: labelling a guess "ungrounded"
-    and then printing it still puts it in front of a technician.
+    and then printing it still puts it in front of an engineer.
     """
     service, *_ = build(reply=reply)
 
-    answer = await service.ask("Why is it hot?")
+    answer = await service.ask("Why is it down?")
 
     assert answer.grounded is False
     assert answer.text == UNCITED_TEXT
@@ -241,7 +241,7 @@ async def test_a_withheld_answer_still_reports_its_cost_and_sources() -> None:
     were spent and the retrieved passages are still worth auditing."""
     service, *_ = build(reply="No citation here.")
 
-    answer = await service.ask("Why is it hot?")
+    answer = await service.ask("Why is it down?")
 
     assert answer.usage.output_tokens == 20
     assert len(answer.sources) == 1
@@ -288,7 +288,7 @@ async def test_the_similarity_floor_comes_from_settings() -> None:
     In search, a weak result is noise a human filters. Here it becomes an
     LLM's entire evidence base, which is why only the server may set it.
     """
-    service, manuals, _llm = build(
+    service, guides, _llm = build(
         settings=Settings(
             _env_file=None,
             JWT_SECRET_KEY="unit-test-secret",
@@ -298,25 +298,25 @@ async def test_the_similarity_floor_comes_from_settings() -> None:
 
     await service.ask("Why?")
 
-    assert manuals.search_calls[0]["min_similarity"] == 0.8
+    assert guides.search_calls[0]["min_similarity"] == 0.8
 
 
 async def test_context_size_is_bounded(settings: Settings) -> None:
     """MORE CONTEXT IS NOT BETTER. Every chunk is tokens you pay for, and
     irrelevant ones measurably degrade the answer."""
-    service, manuals, _llm = build(settings=settings)
+    service, guides, _llm = build(settings=settings)
 
     await service.ask("Why?")
 
-    assert manuals.search_calls[0]["limit"] == 5
+    assert guides.search_calls[0]["limit"] == 5
 
 
-async def test_asset_scope_is_passed_through(settings: Settings) -> None:
-    service, manuals, _llm = build(settings=settings)
+async def test_service_scope_is_passed_through(settings: Settings) -> None:
+    service, guides, _llm = build(settings=settings)
 
-    await service.ask("Why?", asset_id=14)
+    await service.ask("Why?", service_id=14)
 
-    assert manuals.search_calls[0]["asset_id"] == 14
+    assert guides.search_calls[0]["service_id"] == 14
 
 
 # --- The question guard -----------------------------------------------------
@@ -339,6 +339,6 @@ def test_obvious_injection_attempts_are_rejected() -> None:
 
 
 def test_normal_questions_pass_the_guard() -> None:
-    """The filter must not be over-broad — a false positive here blocks a
-    technician standing in front of broken equipment."""
-    RAGService.guard_question("Why is the bearing temperature high on PUMP-014?")
+    """The filter must not be over-broad — a false positive here blocks an
+    engineer in the middle of an outage."""
+    RAGService.guard_question("Why does checkout-api return 502 after a deploy?")

@@ -1,0 +1,355 @@
+"""Guide ingestion and retrieval."""
+
+import hashlib
+import logging
+import uuid
+from pathlib import Path
+
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import Settings
+from app.core.exceptions import (
+    BusinessRuleError,
+    ConflictError,
+    NotFoundError,
+)
+from app.models.guide import Guide, GuideChunk, GuideStatus
+from app.models.user import User
+from app.repositories.guide import GuideRepository, SearchHit
+from app.repositories.service import ServiceRepository
+from app.services.chunking import split_pages
+from app.services.embedding import EmbeddingModel
+
+logger = logging.getLogger(__name__)
+
+#: Every PDF begins with these five bytes. Checked instead of trusting the
+#: Content-Type header or the file extension, both of which are supplied by
+#: the client and therefore worthless as a security control. Renaming
+#: malware.exe to guide.pdf changes neither the bytes nor the danger.
+PDF_MAGIC = b"%PDF-"
+
+
+class GuideService:
+    """Upload, parse, embed, and search guides."""
+
+    def __init__(
+        self,
+        repository: GuideRepository,
+        service_repository: ServiceRepository,
+        embedding_model: EmbeddingModel,
+        session: AsyncSession,
+        settings: Settings,
+    ) -> None:
+        self._repository = repository
+        self._services = service_repository
+        self._embeddings = embedding_model
+        self._session = session
+        self._settings = settings
+
+    # --- Upload -------------------------------------------------------------
+
+    async def upload(
+        self,
+        service_id: int,
+        *,
+        filename: str,
+        content: bytes,
+        title: str | None,
+        uploaded_by: User,
+    ) -> Guide:
+        """Validate and store an uploaded PDF. Does NOT process it.
+
+        Returns with status PENDING. Parsing and embedding happen separately,
+        because a 200-page guide takes tens of seconds to embed and no HTTP
+        client should hold a connection open for that. The route returns 202
+        ACCEPTED and the client polls.
+
+        VALIDATION ORDER IS DELIBERATE — cheapest and most decisive checks
+        first, so a hostile request is rejected before it costs us anything.
+        """
+        service = await self._services.get_by_id(service_id)
+        if service is None:
+            raise NotFoundError("Service", service_id)
+
+        # 1. Size. Already enforced by the route while streaming, so this is
+        #    defence in depth for any other caller (a CLI importer, a job).
+        if len(content) > self._settings.MAX_UPLOAD_BYTES:
+            raise BusinessRuleError(
+                f"File exceeds the {self._settings.MAX_UPLOAD_BYTES} byte limit."
+            )
+        if not content:
+            raise BusinessRuleError("File is empty.")
+
+        # 2. MAGIC BYTES, not the extension and not the Content-Type header.
+        #    Both of those are client-supplied strings. The first five bytes
+        #    of the actual file are not.
+        if not content.startswith(PDF_MAGIC):
+            raise BusinessRuleError("File is not a PDF.")
+
+        # 3. Deduplicate BEFORE any expensive work. SHA-256 of the bytes: the
+        #    same document uploaded twice is caught here rather than after we
+        #    have parsed and embedded it a second time.
+        content_hash = hashlib.sha256(content).hexdigest()
+        existing = await self._repository.get_by_hash(service_id, content_hash)
+        if existing is not None:
+            # A FAILED GUIDE IS A RETRY, NOT A DUPLICATE.
+            #
+            # Failure messages tell people to upload the file again. Doing
+            # that used to land here and be refused as already attached, and
+            # with no delete endpoint that PDF was stuck for good.
+            if not await self._repository.claim_failed(existing.id):
+                raise ConflictError(
+                    f"This document is already attached to service '{service.slug}'.",
+                    field="file",
+                )
+            return await self._store_again(
+                existing,
+                filename=filename,
+                content=content,
+                title=title,
+                uploaded_by=uploaded_by,
+            )
+
+        # A UUID we generate, plus a fixed extension. THE CLIENT'S FILENAME
+        # NEVER TOUCHES THE PATH. "../../../etc/passwd" and Windows reserved
+        # names like CON are both defused by simply not using the input.
+        stored_filename = f"{uuid.uuid4().hex}.pdf"
+        self._write_file(stored_filename, content)
+
+        guide = Guide(
+            service_id=service_id,
+            title=title or Path(filename).stem[:300] or "Untitled",
+            original_filename=filename[:255],
+            stored_filename=stored_filename,
+            content_hash=content_hash,
+            byte_size=len(content),
+            status=GuideStatus.PENDING,
+            uploaded_by_id=uploaded_by.id,
+        )
+        self._repository.add(guide)
+        await self._session.commit()
+        await self._session.refresh(guide)
+
+        logger.info(
+            "Stored guide id=%s service=%s bytes=%s",
+            guide.id,
+            service.slug,
+            len(content),
+        )
+        return guide
+
+    async def _store_again(
+        self,
+        guide: Guide,
+        *,
+        filename: str,
+        content: bytes,
+        title: str | None,
+        uploaded_by: User,
+    ) -> Guide:
+        """Reuse a failed guide's row for a second attempt.
+
+        The file is written again even though its hash matches: the stored
+        copy may be the thing that went missing. A FAILED guide has no chunks
+        to clear, because process() commits them together with READY.
+        """
+        self._write_file(guide.stored_filename, content)
+
+        guide.title = title or guide.title
+        guide.original_filename = filename[:255]
+        guide.uploaded_by_id = uploaded_by.id
+        await self._session.commit()
+        await self._session.refresh(guide)
+
+        logger.info("Retrying failed guide id=%s", guide.id)
+        return guide
+
+    def _write_file(self, stored_filename: str, content: bytes) -> None:
+        destination = Path(self._settings.UPLOAD_DIR)
+        destination.mkdir(parents=True, exist_ok=True)
+        (destination / stored_filename).write_bytes(content)
+
+    # --- Processing ---------------------------------------------------------
+
+    async def claim_next(self) -> int | None:
+        """Take the oldest queued guide, or None if nothing is waiting.
+
+        Committed straight away, so the uploader sees "Indexing" while the
+        slow part runs and no transaction stays open behind it.
+        """
+        guide_id = await self._repository.claim_next()
+        await self._session.commit()
+        return guide_id
+
+    async def process(self, guide_id: int) -> Guide:
+        """Parse, chunk, embed and store. Runs in the worker, see app/worker.py.
+
+        THE WHOLE FAILURE SURFACE IS CAUGHT AND RECORDED. A background job
+        that dies silently leaves a row at PROCESSING forever, and the user has
+        no idea whether it is slow or broken. Storing the error means the API
+        can say "this PDF is scanned images with no text layer" — which is by
+        far the most common real failure, and completely invisible otherwise.
+        """
+        guide = await self._repository.get_by_id(guide_id)
+        if guide is None:
+            raise NotFoundError("Guide", guide_id)
+
+        guide.status = GuideStatus.PROCESSING
+        await self._session.commit()
+
+        try:
+            pages = self._extract_pages(guide)
+
+            chunks = split_pages(
+                pages,
+                chunk_size=self._settings.CHUNK_SIZE,
+                overlap=self._settings.CHUNK_OVERLAP,
+            )
+            if not chunks:
+                raise BusinessRuleError(
+                    "No extractable text. This is usually a scanned PDF with "
+                    "no text layer, which needs OCR before it can be indexed."
+                )
+
+            # ONE batched call, not one per chunk. Model inference has a large
+            # fixed cost per invocation and a small marginal cost per item.
+            # aembed_documents, NOT embed_documents. The synchronous call
+            # would seize the event loop for the whole batch, and even the
+            # worker needs its loop: a request to stop arrives there.
+            vectors = await self._embeddings.aembed_documents(
+                [chunk.content for chunk in chunks]
+            )
+
+            self._repository.add_chunks(
+                [
+                    GuideChunk(
+                        guide_id=guide.id,
+                        service_id=guide.service_id,
+                        chunk_index=chunk.index,
+                        page_number=chunk.page_number,
+                        content=chunk.content,
+                        embedding=vector,
+                    )
+                    for chunk, vector in zip(chunks, vectors, strict=True)
+                ]
+            )
+
+            guide.page_count = len(pages)
+            guide.status = GuideStatus.READY
+            guide.error_message = None
+            await self._session.commit()
+
+            logger.info(
+                "Processed guide id=%s pages=%s chunks=%s",
+                guide.id,
+                len(pages),
+                len(chunks),
+            )
+
+        except Exception as exc:  # noqa: BLE001 - recorded, then re-raised
+            # Roll back the partial write FIRST. Without this, the failed
+            # transaction is poisoned and the status update below would fail
+            # too — leaving the row stuck at PROCESSING, which is the exact
+            # state this handler exists to prevent.
+            await self._session.rollback()
+
+            guide = await self._repository.get_by_id(guide_id)
+            if guide is not None:
+                guide.status = GuideStatus.FAILED
+                guide.error_message = str(exc)[:1000]
+                await self._session.commit()
+
+            logger.exception("Failed to process guide id=%s", guide_id)
+            raise
+
+        return guide
+
+    def _extract_pages(self, guide: Guide) -> list[str]:
+        """Pull text out of the stored PDF, one string per page.
+
+        Page by page rather than as one blob, so every chunk can carry a page
+        number. "See page 42" is the difference between an answer an engineer
+        can verify and one they have to take on faith.
+        """
+        path = Path(self._settings.UPLOAD_DIR) / guide.stored_filename
+        if not path.exists():
+            raise BusinessRuleError("Stored file is missing.")
+
+        try:
+            reader = PdfReader(str(path))
+            # `or ""` because extract_text() returns None for pages with no
+            # text layer — an image-only page in an otherwise fine document.
+            # Without it, one scanned page raises TypeError and loses the
+            # whole guide.
+            return [page.extract_text() or "" for page in reader.pages]
+        except PdfReadError as exc:
+            raise BusinessRuleError(f"Could not read the PDF: {exc}") from exc
+
+    # --- Retrieval ----------------------------------------------------------
+
+    async def search(
+        self,
+        query: str,
+        *,
+        service_id: int | None = None,
+        limit: int = 5,
+        min_similarity: float = 0.6,
+    ) -> list[SearchHit]:
+        """Semantic search over indexed guides.
+
+        The query goes through the SAME embedding model as the documents.
+        That is not an implementation detail — vectors from different models
+        occupy different spaces, and the distance between them is meaningless
+        rather than merely inaccurate. Change the model and every stored
+        vector must be regenerated.
+
+        `min_similarity` exists because a nearest-neighbour search ALWAYS
+        returns neighbours. Ask a database guide about tax law and you get the
+        five least-irrelevant paragraphs, with no signal that they are
+        useless. A floor turns that into an honest empty result — which
+        matters enormously in Phase 6B, where these chunks become an LLM's
+        entire evidence base. Feeding it irrelevant context is how you get a
+        confident, well-cited, wrong answer.
+        """
+        if service_id is not None:
+            service = await self._services.get_by_id(service_id)
+            if service is None:
+                raise NotFoundError("Service", service_id)
+
+        vector = await self._embeddings.aembed_query(query)
+        return await self._repository.search(
+            vector,
+            service_id=service_id,
+            limit=limit,
+            min_similarity=min_similarity,
+        )
+
+    async def release_connection(self) -> None:
+        """Give this request's database connection back to the pool.
+
+        For a caller about to wait on something slow that is not the database.
+        A session keeps its connection from its first query until the
+        transaction ends, so without this a request waiting ten seconds for an
+        LLM also keeps one of the pool's connections busy for ten seconds.
+
+        COMMIT, NOT ROLLBACK, although nothing was written. Both return the
+        connection. But rollback also expires every object the session has
+        loaded, including the signed-in user, and reading an expired attribute
+        needs a query that async code cannot run on attribute access. The
+        session stays usable: another query simply takes a new connection.
+        """
+        await self._session.commit()
+
+    async def get(self, guide_id: int) -> Guide:
+        guide = await self._repository.get_by_id(guide_id)
+        if guide is None:
+            raise NotFoundError("Guide", guide_id)
+        return guide
+
+    async def list_for_service(self, service_id: int) -> list[Guide]:
+        service = await self._services.get_by_id(service_id)
+        if service is None:
+            raise NotFoundError("Service", service_id)
+        return list(await self._repository.list_for_service(service_id))

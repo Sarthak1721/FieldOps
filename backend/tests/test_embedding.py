@@ -82,7 +82,7 @@ def test_model_dimensions_match_the_configured_value() -> None:
     """
     model = get_embedding_model()
 
-    vector = model.embed_query("bearing temperature")
+    vector = model.embed_query("disk space")
 
     assert len(vector) == get_settings().EMBEDDING_DIMENSIONS
 
@@ -101,8 +101,8 @@ def test_related_text_scores_higher_than_unrelated_text() -> None:
     """
     model = get_embedding_model()
 
-    query = model.embed_query("the bearing is running hot")
-    related = model.embed_query("excessive temperature at the pump shaft")
+    query = model.embed_query("the disk is almost full")
+    related = model.embed_query("no storage space left on the volume")
     unrelated = model.embed_query("quarterly invoice payment terms")
 
     assert cosine_similarity(query, related) > cosine_similarity(query, unrelated)
@@ -117,7 +117,7 @@ def test_embedding_is_deterministic() -> None:
     """
     model = get_embedding_model()
 
-    assert model.embed_query("pump") == model.embed_query("pump")
+    assert model.embed_query("disk") == model.embed_query("disk")
 
 
 @pytest.mark.slow
@@ -176,7 +176,7 @@ async def test_async_embedding_runs_off_the_event_loop(
 
 
 def test_empty_batch_returns_empty_without_loading_the_model() -> None:
-    """A manual with no extractable text must not pay to load a model.
+    """A guide with no extractable text must not pay to load a model.
 
     Not marked slow, because it must not touch the model at all.
     """

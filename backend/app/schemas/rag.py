@@ -11,14 +11,14 @@ class AskRequest(BaseModel):
     question: str = Field(
         min_length=5,
         max_length=1000,
-        description="A question about equipment covered by uploaded manuals.",
-        examples=["Why would the bearing temperature be high on this pump?"],
+        description="A question about something the uploaded guides cover.",
+        examples=["Why would checkout return 502 after a deploy?"],
     )
-    asset_id: int | None = Field(
+    service_id: int | None = Field(
         default=None,
         ge=1,
         description=(
-            "Restrict to one asset's manuals. Strongly recommended: a "
+            "Restrict to one service's guides. Strongly recommended: a "
             "narrower corpus retrieves better context, and better context "
             "is what makes the answer correct."
         ),
@@ -33,14 +33,14 @@ class Citation(BaseModel):
     """One source the answer actually cited.
 
     THE POINT OF THE WHOLE FEATURE. A generated answer with no traceable
-    source is an assertion; with a manual title and page number it is
-    something a technician can walk over and verify. In an industrial setting
-    that difference is a safety property, not a nicety.
+    source is an assertion; with a guide title and page number it is
+    something an engineer can open and check. Before running a command
+    against production, that difference is a safety property, not a nicety.
     """
 
     number: int = Field(description="Matches the [n] marker in the answer.")
-    manual_id: int
-    manual_title: str
+    guide_id: int
+    guide_title: str
     page_number: int | None
     excerpt: str = Field(description="The passage the answer drew on.")
     similarity: float
@@ -54,7 +54,7 @@ class AskResponse(BaseModel):
 
     grounded: bool = Field(
         description=(
-            "False when no manual passage was relevant enough, or the "
+            "False when no guide passage was relevant enough, or the "
             "generated answer cited none, and the system declined to answer. "
             "A client should present that differently from an answer — it is "
             "a refusal, not a result."
@@ -84,20 +84,20 @@ class AskResponse(BaseModel):
         "json_schema_extra": {
             "examples": [
                 {
-                    "question": "Why would bearing temperature be high?",
+                    "question": "Why does checkout return 502 after a deploy?",
                     "answer": (
-                        "Stop the drive if the bearing housing exceeds 85°C "
-                        "under load [1]. The usual cause is inadequate "
-                        "lubrication [2]."
+                        "The load balancer has no healthy backend [1]. Roll "
+                        "back if more than 5% of requests fail for two "
+                        "minutes [2]."
                     ),
                     "grounded": True,
                     "citations": [
                         {
                             "number": 1,
-                            "manual_id": 3,
-                            "manual_title": "Feed Pump Manual",
+                            "guide_id": 3,
+                            "guide_title": "Checkout runbook",
                             "page_number": 2,
-                            "excerpt": "SECTION 3 - THERMAL LIMITS...",
+                            "excerpt": "502 AFTER A DEPLOY. The load...",
                             "similarity": 0.7266,
                         }
                     ],

@@ -14,19 +14,19 @@ class UserRole(str, enum.Enum):
     Ordered from least to most privileged, which makes the hierarchy
     obvious to a reader even though we compare by identity, not by order.
 
-    Roles, not permissions. A permission model (assets:write, users:manage)
+    Roles, not permissions. A permission model (services:write, users:manage)
     is more flexible and is what large systems converge on — but it is also
     a lot more machinery, and three roles is enough to teach RBAC properly.
     The upgrade path is real: roles become named bundles of permissions.
     """
 
-    TECHNICIAN = "technician"    # read assets, log inspections
-    SUPERVISOR = "supervisor"    # + create, edit and decommission assets
-    ADMIN = "admin"              # + manage users
+    ENGINEER = "engineer"    # read everything, ask, work on incidents
+    LEAD = "lead"            # + manage services and upload guides
+    ADMIN = "admin"          # + manage users
 
 
 def _role_column() -> Enum:
-    """VARCHAR + CHECK, matching the approach used for asset enums.
+    """VARCHAR + CHECK, matching the approach used for service enums.
 
     Same reasoning: a native Postgres ENUM cannot have a value removed
     without recreating the type and rewriting every column that uses it.
@@ -73,13 +73,13 @@ class User(Base, TimestampMixin):
     role: Mapped[UserRole] = mapped_column(
         _role_column(),
         nullable=False,
-        default=UserRole.TECHNICIAN,
-        server_default=UserRole.TECHNICIAN.value,
+        default=UserRole.ENGINEER,
+        server_default=UserRole.ENGINEER.value,
     )
 
     # Deactivation instead of deletion. Disabling an account must be
-    # instant and must not destroy the audit trail of what that person did —
-    # which, for an industrial inspection system, is the whole point.
+    # instant and must not destroy the record of what that person did: who
+    # opened an incident, who took it, and who fixed it.
     #
     # Checked on EVERY authenticated request, not only at login: otherwise a
     # user you deactivated keeps working until their access token expires.
@@ -109,7 +109,7 @@ class User(Base, TimestampMixin):
 
     __table_args__ = (
         # Unique on email, scoped to active accounts only — the same partial
-        # index pattern as assets.tag. It means a deactivated account does
+        # index pattern as services.slug. It means a deactivated account does
         # not permanently burn its email address.
         Index(
             "uq_users_email_active",

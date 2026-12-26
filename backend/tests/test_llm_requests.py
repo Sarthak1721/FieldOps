@@ -27,7 +27,7 @@ ANTHROPIC_REPLY = {
     "type": "message",
     "role": "assistant",
     "model": "test-model",
-    "content": [{"type": "text", "text": "The limit is 85C [1]."}],
+    "content": [{"type": "text", "text": "Roll it back [1]."}],
     "stop_reason": "end_turn",
     "stop_sequence": None,
     "usage": {"input_tokens": 10, "output_tokens": 5},
@@ -35,7 +35,7 @@ ANTHROPIC_REPLY = {
 GEMINI_REPLY = {
     "candidates": [
         {
-            "content": {"role": "model", "parts": [{"text": "The limit is 85C [1]."}]},
+            "content": {"role": "model", "parts": [{"text": "Roll it back [1]."}]},
             "finishReason": "STOP",
         }
     ],
@@ -128,7 +128,7 @@ async def test_a_reply_is_normalised(name: str, provider: LocalProvider) -> None
     """The baseline. If this fails, nothing below means anything."""
     response = await ask(make_settings(name))
 
-    assert response.text == "The limit is 85C [1]."
+    assert response.text == "Roll it back [1]."
     assert (response.input_tokens, response.output_tokens) == (10, 5)
     assert response.was_truncated is False
 

@@ -3,8 +3,8 @@
 WHY CHUNK AT ALL
 
 An embedding is a fixed-size vector no matter how much text you feed it. Give
-it a whole 200-page manual and you get 384 numbers describing "a document
-about pumps, generally" — which is close to every question and useful for
+it a whole 200-page guide and you get 384 numbers describing "a document
+about databases, generally" — which is close to every question and useful for
 none. Averaging destroys the specifics you are searching for.
 
 Chunks are small enough that one vector genuinely describes one idea.
@@ -13,10 +13,10 @@ WHY OVERLAP
 
 Split at a fixed length and you will eventually cut mid-sentence:
 
-    ...bearing temperature above 85°C indicates | inadequate lubrication...
+    ...never restart the primary database until | the replica has caught up...
 
-Neither half contains the whole fact. A question about hot bearings matches
-neither chunk well, and the answer — which IS in the manual — is unfindable.
+Neither half contains the whole fact. A question about restarting it matches
+neither chunk well, and the answer — which IS in the guide — is unfindable.
 Overlapping consecutive chunks means every sentence appears whole in at least
 one of them.
 
@@ -152,9 +152,9 @@ def split_pages(
 
     Chunking each page separately rather than concatenating the whole
     document costs a little quality at page boundaries and buys CITATIONS —
-    "see page 42" instead of "it says somewhere in this manual". For a
-    technician standing in front of a broken pump, that is the difference
-    between a useful answer and a research project.
+    "see page 42" instead of "it says somewhere in this guide". For an
+    engineer in the middle of an outage, that is the difference between a
+    useful answer and a research project.
 
     This is a real trade-off, not a free win: a sentence spanning a page
     break gets split. Traceability wins, because an answer nobody can verify

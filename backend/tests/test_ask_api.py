@@ -13,17 +13,17 @@ from app.api import deps
 from app.core.config import get_settings
 from app.core.rate_limit import SlidingWindowRateLimiter
 from app.models.user import UserRole
-from app.repositories.asset import AssetRepository
-from app.repositories.manual import ManualRepository, SearchHit
+from app.repositories.guide import GuideRepository, SearchHit
+from app.repositories.service import ServiceRepository
+from app.services.guide import GuideService
 from app.services.llm import LLMResponse
-from app.services.manual import ManualService
 from app.services.rag import RAGService
 from tests.conftest import auth_header, create_user_directly, login
-from tests.test_rag import FakeLLM, FakeManualService, make_hit
+from tests.test_rag import FakeGuideService, FakeLLM, make_hit
 
 pytestmark = pytest.mark.integration
 
-QUESTION = {"question": "Why is the bearing running hot?"}
+QUESTION = {"question": "Why does checkout return 502?"}
 
 
 class ConstantEmbeddings:
@@ -33,7 +33,7 @@ class ConstantEmbeddings:
         return [1.0] + [0.0] * 383
 
 
-class OneHitRepository(ManualRepository):
+class OneHitRepository(GuideRepository):
     """Runs the real query, then pretends it found something.
 
     The query matters: without one, no connection would ever be taken and a
@@ -50,13 +50,13 @@ def overrides(client: AsyncClient) -> dict:
 
 
 @pytest.fixture
-def rag(technician_client: AsyncClient) -> tuple[FakeManualService, FakeLLM]:
+def rag(engineer_client: AsyncClient) -> tuple[FakeGuideService, FakeLLM]:
     """The real endpoint with search and the model replaced."""
-    manuals, llm = FakeManualService(), FakeLLM()
-    overrides(technician_client)[deps.get_rag_service] = lambda: RAGService(
-        manuals, llm, get_settings()
+    guides, llm = FakeGuideService(), FakeLLM()
+    overrides(engineer_client)[deps.get_rag_service] = lambda: RAGService(
+        guides, llm, get_settings()
     )
-    return manuals, llm
+    return guides, llm
 
 
 def allow(client: AsyncClient, *, per_minute: int, per_day: int) -> None:
@@ -72,7 +72,7 @@ def allow(client: AsyncClient, *, per_minute: int, per_day: int) -> None:
 
 
 async def test_a_client_cannot_switch_off_the_refusal_rule(
-    technician_client: AsyncClient, rag: tuple[FakeManualService, FakeLLM]
+    engineer_client: AsyncClient, rag: tuple[FakeGuideService, FakeLLM]
 ) -> None:
     """REGRESSION TEST. `min_similarity` used to be a field on this request.
 
@@ -80,9 +80,9 @@ async def test_a_client_cannot_switch_off_the_refusal_rule(
     that had nothing to do with the question — the one thing the README
     promises never happens, and any signed-in user could do it.
     """
-    _manuals, llm = rag
+    _guides, llm = rag
 
-    response = await technician_client.post(
+    response = await engineer_client.post(
         "/api/v1/ask", json={**QUESTION, "min_similarity": 0}
     )
 
@@ -91,30 +91,30 @@ async def test_a_client_cannot_switch_off_the_refusal_rule(
 
 
 async def test_the_floor_comes_from_the_server_settings(
-    technician_client: AsyncClient, rag: tuple[FakeManualService, FakeLLM]
+    engineer_client: AsyncClient, rag: tuple[FakeGuideService, FakeLLM]
 ) -> None:
-    manuals, _llm = rag
+    guides, _llm = rag
 
-    await technician_client.post("/api/v1/ask", json=QUESTION)
+    await engineer_client.post("/api/v1/ask", json=QUESTION)
 
-    assert manuals.search_calls[0]["min_similarity"] == 0.6
+    assert guides.search_calls[0]["min_similarity"] == 0.6
 
 
 # --- How often one person may ask -------------------------------------------
 
 
 async def test_one_person_cannot_ask_without_limit(
-    technician_client: AsyncClient,
+    engineer_client: AsyncClient,
     db_session: AsyncSession,
-    rag: tuple[FakeManualService, FakeLLM],
+    rag: tuple[FakeGuideService, FakeLLM],
 ) -> None:
     """Every question is a paid LLM call. Before this, sixty in a row from one
     account all went through, and nothing would have stopped six thousand."""
-    _manuals, llm = rag
-    allow(technician_client, per_minute=2, per_day=100)
+    _guides, llm = rag
+    allow(engineer_client, per_minute=2, per_day=100)
 
     codes = [
-        (await technician_client.post("/api/v1/ask", json=QUESTION)).status_code
+        (await engineer_client.post("/api/v1/ask", json=QUESTION)).status_code
         for _ in range(3)
     ]
 
@@ -123,27 +123,27 @@ async def test_one_person_cannot_ask_without_limit(
 
     # Limited per PERSON: a colleague on the same office network is unaffected.
     await create_user_directly(
-        db_session, email="colleague@example.com", role=UserRole.TECHNICIAN
+        db_session, email="colleague@example.com", role=UserRole.ENGINEER
     )
-    tokens = await login(technician_client, "colleague@example.com")
-    response = await technician_client.post(
+    tokens = await login(engineer_client, "colleague@example.com")
+    response = await engineer_client.post(
         "/api/v1/ask", json=QUESTION, headers=auth_header(tokens["access_token"])
     )
     assert response.status_code == 200
 
 
 async def test_the_limit_says_how_long_to_wait(
-    technician_client: AsyncClient, rag: tuple[FakeManualService, FakeLLM]
+    engineer_client: AsyncClient, rag: tuple[FakeGuideService, FakeLLM]
 ) -> None:
     """A minute and a day need different advice. "Wait a moment" is wrong for
     someone who has used up today's questions."""
-    allow(technician_client, per_minute=1, per_day=100)
-    await technician_client.post("/api/v1/ask", json=QUESTION)
-    minute = await technician_client.post("/api/v1/ask", json=QUESTION)
+    allow(engineer_client, per_minute=1, per_day=100)
+    await engineer_client.post("/api/v1/ask", json=QUESTION)
+    minute = await engineer_client.post("/api/v1/ask", json=QUESTION)
 
-    allow(technician_client, per_minute=100, per_day=1)
-    await technician_client.post("/api/v1/ask", json=QUESTION)
-    day = await technician_client.post("/api/v1/ask", json=QUESTION)
+    allow(engineer_client, per_minute=100, per_day=1)
+    await engineer_client.post("/api/v1/ask", json=QUESTION)
+    day = await engineer_client.post("/api/v1/ask", json=QUESTION)
 
     assert minute.status_code == day.status_code == 429
     assert 0 < int(minute.headers["Retry-After"]) <= 60
@@ -152,14 +152,14 @@ async def test_the_limit_says_how_long_to_wait(
 
 
 async def test_the_default_limit_is_switched_on(
-    technician_client: AsyncClient, rag: tuple[FakeManualService, FakeLLM]
+    engineer_client: AsyncClient, rag: tuple[FakeGuideService, FakeLLM]
 ) -> None:
     """The tests above bring their own limits. This one proves the endpoint is
     wired to the real ones."""
     allowed = get_settings().ASK_LIMIT_PER_MINUTE
 
     codes = [
-        (await technician_client.post("/api/v1/ask", json=QUESTION)).status_code
+        (await engineer_client.post("/api/v1/ask", json=QUESTION)).status_code
         for _ in range(allowed + 1)
     ]
 
@@ -176,7 +176,7 @@ async def test_no_database_connection_is_held_while_the_model_replies(
 
     Each question kept its connection for as long as the model took. The pool
     holds 15, so fifteen people waiting on an 8-second answer left none for
-    anything else, and the asset list went from 15 ms to 6.7 s.
+    anything else, and the service list went from 15 ms to 6.7 s.
     """
     engine = create_async_engine(get_settings().sqlalchemy_database_uri)
     in_use: dict[str, int] = {}
@@ -194,14 +194,14 @@ async def test_no_database_connection_is_held_while_the_model_replies(
 
     try:
         async with AsyncSession(engine, expire_on_commit=False) as session:
-            manuals = ManualService(
+            guides = GuideService(
                 WatchingRepository(session),
-                AssetRepository(session),
+                ServiceRepository(session),
                 ConstantEmbeddings(),
                 session,
                 get_settings(),
             )
-            await RAGService(manuals, WatchingLLM(), get_settings()).ask("Why?")
+            await RAGService(guides, WatchingLLM(), get_settings()).ask("Why?")
     finally:
         await engine.dispose()
 
@@ -209,7 +209,7 @@ async def test_no_database_connection_is_held_while_the_model_replies(
 
 
 async def test_the_answer_survives_giving_the_connection_back(
-    technician_client: AsyncClient,
+    engineer_client: AsyncClient,
     db_session: AsyncSession,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -220,11 +220,11 @@ async def test_the_answer_survives_giving_the_connection_back(
     Everything here is real except the search result, the vector and the model.
     """
     monkeypatch.setattr(deps, "get_embedding_model", ConstantEmbeddings)
-    app_overrides = overrides(technician_client)
-    app_overrides[deps.get_manual_repository] = lambda: OneHitRepository(db_session)
+    app_overrides = overrides(engineer_client)
+    app_overrides[deps.get_guide_repository] = lambda: OneHitRepository(db_session)
     app_overrides[deps.get_llm_client] = FakeLLM
 
-    response = await technician_client.post("/api/v1/ask", json=QUESTION)
+    response = await engineer_client.post("/api/v1/ask", json=QUESTION)
 
     assert response.status_code == 200
     assert response.json()["grounded"] is True

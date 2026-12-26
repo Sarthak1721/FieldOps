@@ -4,9 +4,9 @@ THE VULNERABILITY THIS CLOSES
 
 The obvious way to add sorting is to accept a string and interpolate it:
 
-    stmt = text(f"SELECT * FROM assets ORDER BY {sort}")   # NEVER DO THIS
+    stmt = text(f"SELECT * FROM services ORDER BY {sort}")   # NEVER DO THIS
 
-`?sort=name; DROP TABLE assets --` then does exactly what it looks like. Bound
+`?sort=name; DROP TABLE services --` then does exactly what it looks like. Bound
 parameters do NOT help here: a database will not accept a placeholder in an
 ORDER BY position, because the identifier has to be known when the statement
 is planned. So there is no "just parameterise it" escape hatch — you must
@@ -24,7 +24,7 @@ an allowlist you wrote.
 import enum
 
 
-class AssetSortField(str, enum.Enum):
+class ServiceSortField(str, enum.Enum):
     """Columns a client is permitted to sort by.
 
     Deliberately NOT every column. Sorting by an unindexed column on a large
@@ -36,11 +36,11 @@ class AssetSortField(str, enum.Enum):
     `deleted_at` (an implementation detail clients should not see).
     """
 
-    TAG = "tag"
+    SLUG = "slug"
     NAME = "name"
     STATUS = "status"
     CRITICALITY = "criticality"
-    INSTALLED_ON = "installed_on"
+    TEAM = "team"
     CREATED_AT = "created_at"
     UPDATED_AT = "updated_at"
 
