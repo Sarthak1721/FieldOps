@@ -86,8 +86,15 @@ function EditService({ id }: { id: number }) {
   const existing = useService(id)
   const update = useUpdateService(id)
 
-  // Kept, so that a refresh in the background does not replace the form while
-  // somebody is typing in it.
+  /**
+   * THE RECORD THIS FORM STARTED FROM, kept even when a newer one arrives.
+   *
+   * What gets sent is the difference between this and the form. Comparing with
+   * the LATEST record instead looks equivalent and is not: if a colleague
+   * changes the team while this form is open, the old team still in the form
+   * would count as an edit, and saving a typo fix in the notes would silently
+   * put the old team back.
+   */
   const [original, setOriginal] = useState<Service | null>(null)
   if (original === null && existing.data) setOriginal(existing.data)
 
@@ -111,7 +118,7 @@ function EditService({ id }: { id: number }) {
         // A DIFF, not the form's contents. ServiceUpdate sets extra="forbid"
         // and contains neither slug nor status, so posting everything back is
         // a 422 as well as a lost update.
-        const patch = buildServicePatch(existing.data ?? original, values)
+        const patch = buildServicePatch(original, values)
 
         // Nothing changed. Sending an empty PATCH would still be a round trip
         // and a new updated_at for an edit that did not happen.

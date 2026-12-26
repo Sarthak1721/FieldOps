@@ -4,9 +4,50 @@ import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 
+import { serviceKeys } from '../src/features/services/queries'
 import { CHECKOUT, page, refusal, renderApp } from './renderApp'
 
 describe('editing a service', () => {
+  it('does not undo what somebody else changed in the meantime', async () => {
+    /**
+     * REGRESSION TEST for a lost update, in code whose comment promised that it
+     * could not happen.
+     *
+     * The form is filled from the cached record. Then a newer one arrives, in
+     * which a colleague has moved the service to another team. The form still
+     * says "Payments", and compared with the NEW record that looks like an
+     * edit, so saving a note also moved the service back.
+     */
+    const { calls } = renderApp(
+      '/services/1/edit',
+      {
+        'GET /services/1': () => [200, { ...CHECKOUT, team: 'Platform' }],
+        'PATCH /services/1': () => [200, CHECKOUT],
+        'GET /services/1/incidents': () => [200, page([])],
+        'GET /services/1/guides': () => [200, []],
+      },
+      {
+        role: 'lead',
+        prepare: (client) => {
+          client.setQueryData(serviceKeys.detail(1), CHECKOUT, { updatedAt: 1 })
+        },
+      },
+    )
+    expect(await screen.findByLabelText(/^Team/)).toHaveValue('Payments')
+    await waitFor(() =>
+      expect(calls.map((call) => call.path)).toContain('/services/1'),
+    )
+
+    await userEvent.type(screen.getByLabelText('Notes'), 'Restart takes a minute')
+    await userEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+
+    await waitFor(() =>
+      expect(calls.find((call) => call.method === 'PATCH')?.body).toEqual({
+        notes: 'Restart takes a minute',
+      }),
+    )
+  })
+
   it('does not let the short name be changed', async () => {
     renderApp(
       '/services/1/edit',
