@@ -240,10 +240,10 @@ async def main() -> None:
                     status=ServiceStatus.HEALTHY,
                 ),
                 Incident(
-                    title="The email worker keeps restarting",
+                    title="The nightly batch job has been running for hours",
                     description=(
-                        "Three pods, all the same: they start, run for a few "
-                        "seconds and are gone again."
+                        "It normally takes twenty minutes, and the sales report "
+                        "is waiting for it."
                     ),
                     severity=IncidentSeverity.WARNING,
                     status=IncidentStatus.OPEN,

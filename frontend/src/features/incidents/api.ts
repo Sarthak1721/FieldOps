@@ -47,14 +47,18 @@ export function describeSituation(servicesDown: string[], unresolved: number): s
 }
 
 /**
- * An incident turned into a question for the guides, for the Ask page to start
- * with. The person can still change it: this fills in the box, nothing more.
+ * The Ask page, with the problem of an incident already in the box. The person
+ * can still change it: this fills it in, nothing more.
+ *
+ * THE TITLE AND NOTHING ELSE. This used to add ": what should I do?", and the
+ * search looks for everything it is given. The closest pieces to "The email
+ * worker keeps restarting: what should I do?" were the Mitigation sections of
+ * guides about other problems. They do say what to do.
  */
 export function askLink(incident: Pick<Incident, 'title' | 'service'>): string {
-  const problem = incident.title.replace(/[\s.!?:]+$/, '')
   const search = new URLSearchParams({
     service: String(incident.service.id),
-    q: `${problem}: what should I do?`,
+    q: incident.title,
   })
   return `/ask?${search.toString()}`
 }

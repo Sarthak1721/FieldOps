@@ -70,6 +70,19 @@ def allow(client: AsyncClient, *, per_minute: int, per_day: int) -> None:
     overrides(client)[deps.get_question_limiters] = lambda: limiters
 
 
+# --- The question -----------------------------------------------------------
+
+
+async def test_the_title_of_an_incident_is_always_long_enough(
+    engineer_client: AsyncClient, rag: tuple[FakeGuideService, FakeLLM]
+) -> None:
+    """An incident can be called "OOM", and the app asks about it with exactly
+    that."""
+    response = await engineer_client.post("/api/v1/ask", json={"question": "OOM"})
+
+    assert response.status_code == 200
+
+
 # --- The similarity floor ---------------------------------------------------
 
 

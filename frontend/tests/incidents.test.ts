@@ -55,18 +55,13 @@ describe('askLink', () => {
     expect(askLink({ title: 'Disk full', service })).toContain('service=4')
   })
 
-  it('makes a question out of the title', () => {
-    expect(question('Disk is 85% full')).toBe('Disk is 85% full: what should I do?')
-  })
-
-  it('does not end up with two kinds of punctuation in a row', () => {
-    expect(question('Why is it slow? ')).toBe('Why is it slow: what should I do?')
-    expect(question('It is on fire!!!')).toBe('It is on fire: what should I do?')
+  it('adds no words of its own, because the search would look for them too', () => {
+    expect(question('Disk is 85% full')).toBe('Disk is 85% full')
   })
 
   it('survives characters that mean something in a URL', () => {
     expect(question('Cards & refunds #2 fail + retry')).toBe(
-      'Cards & refunds #2 fail + retry: what should I do?',
+      'Cards & refunds #2 fail + retry',
     )
   })
 })

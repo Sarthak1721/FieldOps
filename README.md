@@ -73,7 +73,7 @@ open  ──▶  acknowledged  ──▶  resolved
   second, one gets it and the other is told who has it.
 - **It cannot be resolved without saying what fixed it.** That is the part the
   next person needs.
-- **It links to the guides with the question already filled in**, for the right
+- **It links to the guides with the problem already filled in**, for the right
   service.
 
 ---

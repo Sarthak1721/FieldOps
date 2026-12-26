@@ -68,6 +68,6 @@ export interface AskRequest {
   service_id?: number | null
 }
 
-/** Matches the backend's Field(min_length=5, max_length=1000). */
-export const MIN_QUESTION_LENGTH = 5
+/** Matches the backend's Field(min_length=3, max_length=1000). */
+export const MIN_QUESTION_LENGTH = 3
 export const MAX_QUESTION_LENGTH = 1000

@@ -8,10 +8,12 @@ class AskRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    # As short as the title of an incident may be, because that is what the app
+    # fills in here when somebody comes from one.
     question: str = Field(
-        min_length=5,
+        min_length=3,
         max_length=1000,
-        description="A question about something the uploaded guides cover.",
+        description="A question, or just what is wrong.",
         examples=["Why would checkout return 502 after a deploy?"],
     )
     service_id: int | None = Field(
