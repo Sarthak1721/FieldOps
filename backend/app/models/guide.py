@@ -229,8 +229,8 @@ class GuideChunk(Base):
     # code path that could forget it or get it wrong.
     #
     # Both kinds of search are needed because they fail on different questions.
-    # Meaning misses an exact name or error code it has never seen; words miss
-    # a question that describes the problem in other words.
+    # Words miss one that describes the problem in other words. Meaning finds an
+    # exact name among others that mean nearly the same, and not always first.
     search_vector: Mapped[str] = mapped_column(
         TSVECTOR,
         Computed(_WORDS, persisted=True),
