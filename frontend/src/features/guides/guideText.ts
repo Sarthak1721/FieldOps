@@ -3,9 +3,9 @@
  *
  * NOT A MARKDOWN RENDERER, on purpose. A guide is a file that somebody
  * uploaded, and turning it into HTML would mean trusting it or cleaning it.
- * What a reader needs from the formatting in the middle of an outage is one
- * thing: to see at a glance where a command starts and ends. Everything else
- * is perfectly readable the way it was written.
+ * What a reader needs from the formatting in the middle of an outage is to see
+ * at a glance where a command starts and ends, and to follow a link. Everything
+ * else is perfectly readable the way it was written.
  */
 
 export interface GuidePart {
@@ -45,4 +45,36 @@ export function splitGuideText(text: string): GuidePart[] {
   // them has no end. Better shown as the commands that it is.
   close(fence === null ? 'prose' : 'code')
   return parts
+}
+
+export interface LinkedText {
+  text: string
+  /** Only there if this is a link, and then always http or https. */
+  url?: string
+}
+
+/** [a name](https://…), or an address on its own. */
+const LINK = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|https?:\/\/[^\s<>()[\]"'`]+/g
+
+/**
+ * Find the links in prose, so that they can be followed.
+ *
+ * Addresses with any other beginning stay text. `javascript:` is one, and a
+ * click on that runs whatever the author of the guide wanted.
+ */
+export function splitLinks(text: string): LinkedText[] {
+  const pieces: LinkedText[] = []
+  let end = 0
+
+  for (const match of text.matchAll(LINK)) {
+    const [whole, name, url] = match
+    // "See https://example.com." ends with the sentence, not with the address.
+    const link = url ?? whole.replace(/[.,;:!?*_]+$/, '')
+    if (match.index > end) pieces.push({ text: text.slice(end, match.index) })
+    pieces.push({ text: name ?? link, url: link })
+    end = match.index + (url === undefined ? link.length : whole.length)
+  }
+
+  if (end < text.length) pieces.push({ text: text.slice(end) })
+  return pieces
 }

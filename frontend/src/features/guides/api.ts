@@ -3,7 +3,12 @@
  */
 
 import { api, request } from '../../lib/apiClient'
-import { MAX_UPLOAD_BYTES, UPLOAD_EXTENSIONS, type Guide } from './types'
+import {
+  MAX_UPLOAD_BYTES,
+  UPLOAD_EXTENSIONS,
+  type Guide,
+  type GuideSection,
+} from './types'
 
 /**
  * Reject a file before spending twenty megabytes of someone's upstream on it.
@@ -97,4 +102,25 @@ export function listGuides(serviceId: number): Promise<Guide[]> {
 
 export function getGuide(guideId: number): Promise<Guide> {
   return api.get<Guide>(`/guides/${guideId}`)
+}
+
+export function readGuide(guideId: number): Promise<GuideSection[]> {
+  return api.get<GuideSection[]>(`/guides/${guideId}/text`)
+}
+
+/** What was uploaded. Not a plain link, because that would not be signed in. */
+export function getGuideFile(guideId: number): Promise<Blob> {
+  return api.getFile(`/guides/${guideId}/file`)
+}
+
+/** Where to read a guide, opened at the place that something was found in. */
+export function guideLink(
+  guideId: number,
+  place: { section?: string | null; page?: number | null } = {},
+): string {
+  const params = new URLSearchParams()
+  if (place.section) params.set('section', place.section)
+  if (place.page) params.set('page', String(place.page))
+  const query = params.toString()
+  return query === '' ? `/guides/${guideId}` : `/guides/${guideId}?${query}`
 }

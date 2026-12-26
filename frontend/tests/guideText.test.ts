@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { splitGuideText } from '../src/features/guides/guideText'
+import { splitGuideText, splitLinks } from '../src/features/guides/guideText'
 
 describe('splitGuideText', () => {
   it('sets commands apart from the text around them', () => {
@@ -45,5 +45,31 @@ describe('splitGuideText', () => {
     const text = '* Use `kubectl -n <namespace>`\n* See [the docs](https://example.com)'
 
     expect(splitGuideText(text)).toEqual([{ kind: 'prose', text }])
+  })
+})
+
+describe('splitLinks', () => {
+  it('finds a link by its name, and an address on its own', () => {
+    expect(
+      splitLinks('See [Debugging Pods](https://example.com/a#b), or http://example.com/c.'),
+    ).toEqual([
+      { text: 'See ' },
+      { text: 'Debugging Pods', url: 'https://example.com/a#b' },
+      { text: ', or ' },
+      { text: 'http://example.com/c', url: 'http://example.com/c' },
+      { text: '.' },
+    ])
+  })
+
+  it('does not lose a letter of what is no link', () => {
+    for (const text of ['', 'No link [here] (really).', '[local](../other.md)']) {
+      expect(splitLinks(text).map((piece) => piece.text).join('')).toBe(text)
+      expect(splitLinks(text).some((piece) => piece.url !== undefined)).toBe(false)
+    }
+  })
+
+  it('never makes a link out of a script', () => {
+    const text = '[click](javascript:alert(1)) [me](data:text/html,x) JAVASCRIPT:alert(2)'
+    expect(splitLinks(text)).toEqual([{ text }])
   })
 })

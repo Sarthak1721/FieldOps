@@ -31,11 +31,20 @@ export interface Guide {
   title: string
   original_filename: string
   byte_size: number
+  /** A PDF is read as a file, Markdown as text. */
+  is_pdf: boolean
   /** Null for Markdown, which has no pages, and until a PDF has been read. */
   page_count: number | null
   status: GuideStatus
   error_message: string | null
   created_at: string
+}
+
+/** One section of a Markdown guide. */
+export interface GuideSection {
+  /** The same as `section` in a search result. Null above the first heading. */
+  name: string | null
+  text: string
 }
 
 /** One piece of a guide, as the search returns it. */

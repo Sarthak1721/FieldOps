@@ -144,6 +144,15 @@ class Guide(Base, TimestampMixin):
         Index("uq_guides_service_content", "service_id", "content_hash", unique=True),
     )
 
+    @property
+    def is_pdf(self) -> bool:
+        """A PDF, or else Markdown.
+
+        By the name that upload() chose after looking inside the file, and not
+        by the one that somebody typed.
+        """
+        return self.stored_filename.endswith(".pdf")
+
     def __repr__(self) -> str:
         return (
             f"<Guide id={self.id} title={self.title!r} "

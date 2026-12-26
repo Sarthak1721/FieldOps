@@ -20,7 +20,12 @@ from app.models.guide import Guide, GuideChunk, GuideStatus
 from app.models.user import User
 from app.repositories.guide import GuideRepository, SearchHit
 from app.repositories.service import ServiceRepository
-from app.services.chunking import Chunk, split_markdown, split_pages
+from app.services.chunking import (
+    Chunk,
+    named_sections,
+    split_markdown,
+    split_pages,
+)
 from app.services.embedding import EmbeddingModel
 from app.services.ranking import merge_rankings
 from app.services.search_text import both_spellings, piece_name, spell_out
@@ -304,13 +309,9 @@ class GuideService:
 
     def _cut(self, guide: Guide) -> tuple[list[Chunk], int | None]:
         """The stored file in searchable pieces, and its pages if it has any."""
-        path = Path(self._settings.UPLOAD_DIR) / guide.stored_filename
-        if not path.exists():
-            raise BusinessRuleError("Stored file is missing.")
+        path = self._stored_file(guide)
 
-        # The extension of the STORED name, which upload() chose after looking
-        # inside the file. Not the one that somebody typed.
-        if path.suffix == ".md":
+        if not guide.is_pdf:
             chunks = split_markdown(
                 path.read_text(encoding="utf-8"),
                 title=guide.title,
@@ -332,6 +333,12 @@ class GuideService:
                 "no text layer, which needs OCR before it can be indexed."
             )
         return chunks, len(pages)
+
+    def _stored_file(self, guide: Guide) -> Path:
+        path = Path(self._settings.UPLOAD_DIR) / guide.stored_filename
+        if not path.exists():
+            raise BusinessRuleError("Stored file is missing.")
+        return path
 
     @staticmethod
     def _extract_pages(path: Path) -> list[str]:
@@ -485,11 +492,35 @@ class GuideService:
         """
         await self._session.commit()
 
+    # --- Reading ------------------------------------------------------------
+
     async def get(self, guide_id: int) -> Guide:
         guide = await self._repository.get_by_id(guide_id)
         if guide is None:
             raise NotFoundError("Guide", guide_id)
         return guide
+
+    async def read(self, guide_id: int) -> list[tuple[str | None, str]]:
+        """A Markdown guide from beginning to end, as names and texts.
+
+        FROM THE FILE, and not from the chunks. Those are cut for searching, and
+        glued back together they are almost what somebody wrote. Almost is not
+        good enough for commands.
+
+        The names are the same as in a search result, so a result can point at
+        its place in here.
+        """
+        guide = await self.get(guide_id)
+        if guide.is_pdf:
+            raise BusinessRuleError("This guide is a PDF. Open its file instead.")
+
+        text = self._stored_file(guide).read_text(encoding="utf-8")
+        return named_sections(text, title=guide.title)
+
+    async def file(self, guide_id: int) -> tuple[Guide, Path]:
+        """A guide exactly as it was uploaded."""
+        guide = await self.get(guide_id)
+        return guide, self._stored_file(guide)
 
     async def list_for_service(self, service_id: int) -> list[Guide]:
         service = await self._services.get_by_id(service_id)

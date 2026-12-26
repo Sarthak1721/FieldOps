@@ -214,24 +214,31 @@ def split_markdown(text: str, *, title: str, chunk_size: int) -> list[Chunk]:
     ONE SECTION, ONE CHUNK, unless a section is longer than `chunk_size`. Then
     it is cut between paragraphs, and a block of commands stays in one piece:
     half a command is not half as useful, it is dangerous.
-
-    `title` is only used to recognise a first heading that repeats it, so that
-    a section is called "Diagnosis" and not "KubePodCrashLooping › Diagnosis"
-    under a title that already says KubePodCrashLooping.
     """
     if chunk_size <= 0:
         raise ValueError("chunk_size must be positive")
 
     chunks: list[Chunk] = []
-    for path, body in _sections(text):
-        if path and _same_name(path[0], title):
-            path = path[1:]
-        section = " › ".join(path)[:300] or None
-
+    for section, body in named_sections(text, title=title):
         for piece in _pack(_blocks(body), chunk_size):
             chunks.append(Chunk(index=len(chunks), content=piece, section=section))
 
     return chunks
+
+
+def named_sections(text: str, *, title: str) -> list[tuple[str | None, str]]:
+    """The sections of a Markdown guide, each as its name and its text.
+
+    `title` is only used to recognise a first heading that repeats it, so that
+    a section is called "Diagnosis" and not "KubePodCrashLooping › Diagnosis"
+    under a title that already says KubePodCrashLooping.
+    """
+    named: list[tuple[str | None, str]] = []
+    for path, body in _sections(text):
+        if path and _same_name(path[0], title):
+            path = path[1:]
+        named.append((" › ".join(path)[:300] or None, body))
+    return named
 
 
 def _same_name(a: str, b: str) -> bool:

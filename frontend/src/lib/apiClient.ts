@@ -169,6 +169,8 @@ async function refreshAccessToken(): Promise<string> {
 
 interface RequestOptions extends Omit<RequestInit, 'body'> {
   body?: unknown
+  /** What a successful answer contains. JSON unless something else is said. */
+  expect?: 'json' | 'file'
   /** Internal: prevents infinite retry loops. */
   _isRetry?: boolean
 }
@@ -180,7 +182,7 @@ export async function request<T>(
   path: string,
   options: RequestOptions = {},
 ): Promise<T> {
-  const { body, _isRetry, headers, ...rest } = options
+  const { body, expect = 'json', _isRetry, headers, ...rest } = options
 
   const accessToken = getAccessToken()
   const requestHeaders = new Headers(headers)
@@ -232,11 +234,12 @@ export async function request<T>(
     return undefined as T
   }
 
-  return (await response.json()) as T
+  return (await (expect === 'file' ? response.blob() : response.json())) as T
 }
 
 export const api = {
   get: <T>(path: string) => request<T>(path),
+  getFile: (path: string) => request<Blob>(path, { expect: 'file' }),
   post: <T>(path: string, body?: unknown) =>
     request<T>(path, { method: 'POST', body }),
   patch: <T>(path: string, body?: unknown) =>

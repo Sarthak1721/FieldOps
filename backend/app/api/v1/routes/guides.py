@@ -10,6 +10,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import FileResponse
 
 from app.api.deps import (
     AnyAuthenticatedUser,
@@ -20,6 +21,7 @@ from app.api.deps import (
 from app.core.exceptions import BusinessRuleError
 from app.schemas.guide import (
     GuideRead,
+    GuideSection,
     SearchRequest,
     SearchResponse,
     SearchResult,
@@ -129,6 +131,56 @@ async def get_guide(
     """The polling endpoint: watch `status` move pending → ready or failed."""
     guide = await guides.get(guide_id)
     return GuideRead.model_validate(guide)
+
+
+@router.get(
+    "/guides/{guide_id}/text",
+    response_model=list[GuideSection],
+    status_code=status.HTTP_200_OK,
+    summary="Read a Markdown guide",
+    responses={
+        404: {"description": "No such guide."},
+        422: {"description": "It is a PDF, or its file is missing."},
+    },
+)
+async def read_guide(
+    guide_id: GuideIdPath,
+    guides: GuideServiceDep,
+    _user: AnyAuthenticatedUser,
+) -> list[GuideSection]:
+    """All of it, section by section. Also before it has been indexed."""
+    return [
+        GuideSection(name=name, text=text) for name, text in await guides.read(guide_id)
+    ]
+
+
+@router.get(
+    "/guides/{guide_id}/file",
+    response_class=FileResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Download a guide",
+    responses={
+        404: {"description": "No such guide."},
+        422: {"description": "Its file is missing."},
+    },
+)
+async def download_guide(
+    guide_id: GuideIdPath,
+    guides: GuideServiceDep,
+    _user: AnyAuthenticatedUser,
+) -> FileResponse:
+    """Exactly what was uploaded. This is how a PDF is read: with its pictures and
+    tables, and with commands that nobody has taken apart and put together again.
+    """
+    guide, path = await guides.file(guide_id)
+    return FileResponse(
+        path,
+        filename=guide.original_filename,
+        # WE SAY WHAT IT IS, and the browser is not to have ideas of its own. A
+        # Markdown file may well contain a whole web page with a script in it.
+        media_type="application/pdf" if guide.is_pdf else "text/plain",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.post(

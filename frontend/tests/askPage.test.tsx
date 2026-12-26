@@ -45,6 +45,11 @@ describe('an answer', () => {
     const source = await screen.findByRole('listitem')
     expect(within(source).getByText('CheckoutReturns502')).toBeInTheDocument()
     expect(within(source).getByText('Mitigation › Right after a deploy')).toBeInTheDocument()
+    // With the rest of the guide one click away, and without losing the answer.
+    const guide = within(source).getByRole('link', { name: /CheckoutReturns502/ })
+    const place = new URLSearchParams({ section: 'Mitigation › Right after a deploy' })
+    expect(guide).toHaveAttribute('href', `/guides/3?${place}`)
+    expect(guide).toHaveAttribute('target', '_blank')
     // The command by itself, ready to be compared or copied.
     expect(within(source).getByText('kubectl rollout undo deploy/checkout-api').tagName).toBe(
       'PRE',
@@ -69,6 +74,7 @@ describe('an answer', () => {
     const source = await screen.findByRole('listitem')
     expect(within(source).getByText('page 42')).toBeInTheDocument()
     expect(within(source).getByText('71% match')).toBeInTheDocument()
+    expect(within(source).getByRole('link')).toHaveAttribute('href', '/guides/3?page=42')
   })
 })
 
