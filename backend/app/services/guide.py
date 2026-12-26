@@ -31,6 +31,16 @@ logger = logging.getLogger(__name__)
 PDF_MAGIC = b"%PDF-"
 
 
+def storable(text: str) -> str:
+    """The same text without what Postgres cannot take.
+
+    A PDF says which letter each of its shapes stands for, and some say it
+    wrong: a zero byte, or half of a character that needs two halves. One such
+    letter in a 200-page guide was enough to fail all of it.
+    """
+    return text.replace("\0", "").encode("utf-8", errors="ignore").decode("utf-8")
+
+
 class GuideService:
     """Upload, parse, embed, and search guides."""
 
@@ -283,7 +293,7 @@ class GuideService:
             # text layer — an image-only page in an otherwise fine document.
             # Without it, one scanned page raises TypeError and loses the
             # whole guide.
-            return [page.extract_text() or "" for page in reader.pages]
+            return [storable(page.extract_text() or "") for page in reader.pages]
         except PdfReadError as exc:
             raise BusinessRuleError(f"Could not read the PDF: {exc}") from exc
 

@@ -11,16 +11,17 @@ which uploads are accepted, not about search quality.
 from pathlib import Path
 
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import Settings
 from app.core.exceptions import ConflictError
-from app.models.guide import Guide, GuideStatus
+from app.models.guide import Guide, GuideChunk, GuideStatus
 from app.models.service import Service, ServiceCriticality, ServiceStatus, ServiceType
 from app.models.user import User, UserRole
 from app.repositories.guide import GuideRepository
 from app.repositories.service import ServiceRepository
-from app.services.guide import GuideService
+from app.services.guide import GuideService, storable
 
 pytestmark = pytest.mark.integration
 
@@ -93,11 +94,19 @@ def guides(db_session: AsyncSession, tmp_path: Path) -> GuideService:
 
 
 async def upload(
-    guides: GuideService, target: tuple[Service, User], title: str | None = None
+    guides: GuideService,
+    target: tuple[Service, User],
+    title: str | None = None,
+    *,
+    content: bytes = PDF,
 ) -> Guide:
     service, user = target
     return await guides.upload(
-        service.id, filename="checkout.pdf", content=PDF, title=title, uploaded_by=user
+        service.id,
+        filename="checkout.pdf",
+        content=content,
+        title=title,
+        uploaded_by=user,
     )
 
 
@@ -107,6 +116,25 @@ async def set_status(
     guide.status = status
     guide.error_message = "It broke." if status is GuideStatus.FAILED else None
     await session.commit()
+
+
+async def test_one_broken_letter_does_not_fail_a_whole_pdf(
+    guides: GuideService, target: tuple[Service, User], db_session: AsyncSession
+) -> None:
+    """The octal escape is how a PDF writes a zero byte. It reads as text, and
+    then Postgres refuses it."""
+    guide = await upload(guides, target, content=tiny_pdf("Roll \\000back."))
+
+    guide = await guides.process(guide.id)
+
+    assert guide.status is GuideStatus.READY
+    assert await db_session.scalar(select(GuideChunk.content)) == "Roll back."
+
+
+def test_half_a_character_is_left_out() -> None:
+    """The other thing that broken font tables produce."""
+    assert storable("x\ud835y") == "xy"
+    assert storable("Größe › 日本 🔥") == "Größe › 日本 🔥"
 
 
 async def test_a_failed_guide_can_be_uploaded_again(
