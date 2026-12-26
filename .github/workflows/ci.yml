@@ -135,13 +135,6 @@ jobs:
         shell: bash
         run: python -m evaluation.run --details | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Print the vectors (temporary)
-        # To try other settings where the model cannot be downloaded. Goes away
-        # again once they are chosen; see the top of the file it runs.
-        if: success() || failure()
-        working-directory: backend
-        run: python -m evaluation.vectors
-
   frontend:
     runs-on: ubuntu-latest
 
