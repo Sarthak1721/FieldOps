@@ -8,16 +8,26 @@ Usage:
     python seed.py            # from the host, with .env configured
     docker compose exec api python seed.py   # inside Docker
 
-Idempotent: skips any record that already exists (matched by email or slug).
+Idempotent: skips any record that already exists (matched by email, slug or,
+for a guide, its content).
 """
 
 import asyncio
 import logging
 import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import TYPE_CHECKING
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(message)s")
+if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.models.user import User
+
 logger = logging.getLogger(__name__)
+
+#: One folder per service, named after its slug. See the README in there.
+SAMPLE_GUIDES = Path(__file__).parent / "sample_guides"
 
 
 async def main() -> None:
@@ -134,9 +144,10 @@ async def main() -> None:
 
         # ── Services ────────────────────────────────────────────────────
         #
-        # Each comes with the incident that makes it worth looking at: one
-        # that is on fire, one that somebody is on, one that is history, and
-        # one with nothing wrong. An empty list demonstrates nothing.
+        # The first ones come with the incident that makes them worth looking
+        # at: one that is on fire, one that somebody is on, one that is
+        # history. An empty list demonstrates nothing. The rest is what most
+        # teams run all of that on, and it brings a hundred real guides along.
         now = datetime.now(timezone.utc)
         demo = [
             (
@@ -219,6 +230,71 @@ async def main() -> None:
                 ),
                 None,
             ),
+            (
+                Service(
+                    slug="kubernetes",
+                    name="Kubernetes cluster",
+                    service_type=ServiceType.SERVER,
+                    criticality=ServiceCriticality.CRITICAL,
+                    team="Platform",
+                    status=ServiceStatus.HEALTHY,
+                ),
+                Incident(
+                    title="The email worker keeps restarting",
+                    description=(
+                        "Three pods, all the same: they start, run for a few "
+                        "seconds and are gone again."
+                    ),
+                    severity=IncidentSeverity.WARNING,
+                    status=IncidentStatus.OPEN,
+                    opened_at=now - timedelta(minutes=40),
+                    opened_by_id=lead.id,
+                ),
+            ),
+            (
+                Service(
+                    slug="etcd",
+                    name="etcd",
+                    service_type=ServiceType.DATABASE,
+                    criticality=ServiceCriticality.CRITICAL,
+                    team="Platform",
+                    status=ServiceStatus.HEALTHY,
+                ),
+                None,
+            ),
+            (
+                Service(
+                    slug="linux-servers",
+                    name="Linux servers",
+                    service_type=ServiceType.SERVER,
+                    criticality=ServiceCriticality.HIGH,
+                    team="Platform",
+                    status=ServiceStatus.HEALTHY,
+                ),
+                None,
+            ),
+            (
+                Service(
+                    slug="prometheus",
+                    name="Prometheus",
+                    service_type=ServiceType.SERVER,
+                    criticality=ServiceCriticality.MEDIUM,
+                    team="Platform",
+                    status=ServiceStatus.HEALTHY,
+                ),
+                None,
+            ),
+            (
+                Service(
+                    slug="alertmanager",
+                    name="Alertmanager",
+                    service_type=ServiceType.SERVER,
+                    criticality=ServiceCriticality.HIGH,
+                    team="Platform",
+                    status=ServiceStatus.HEALTHY,
+                ),
+                None,
+            ),
         ]
 
         for service, incident in demo:
@@ -244,6 +320,8 @@ async def main() -> None:
 
         await session.commit()
 
+        queued = await add_guides(session, uploaded_by=lead)
+
     await dispose_engine()
 
     print(
@@ -256,9 +334,74 @@ async def main() -> None:
         "  Engineer:   engineer@fieldops.dev / engineer123\n"
         "──────────────────────────────────────────────\n"
     )
+    if queued:
+        print(
+            f"  {queued} guides are waiting for the worker, which needs about a\n"
+            "  minute for them. Docker runs it already. Otherwise start it with:\n"
+            "\n"
+            "  python -m app.worker\n"
+        )
+
+
+async def add_guides(session: "AsyncSession", *, uploaded_by: "User") -> int:
+    """Put every sample guide in the queue. Returns how many were new.
+
+    UPLOADED LIKE ANY OTHER, through GuideService, instead of writing rows as
+    above. A guide is a file and a row that have to match, and the service
+    already knows how to do that and how to recognise one that is there.
+    """
+    from sqlalchemy import select
+
+    from app.core.config import get_settings
+    from app.core.exceptions import ConflictError
+    from app.models.service import Service
+    from app.repositories.guide import GuideRepository
+    from app.repositories.service import ServiceRepository
+    from app.services.embedding import get_embedding_model
+    from app.services.guide import GuideService
+
+    guides = GuideService(
+        GuideRepository(session),
+        ServiceRepository(session),
+        get_embedding_model(),   # not loaded: only the worker needs it
+        session,
+        get_settings(),
+    )
+    queued = 0
+
+    for folder in sorted(path for path in SAMPLE_GUIDES.iterdir() if path.is_dir()):
+        service_id = await session.scalar(
+            select(Service.id).where(
+                Service.slug == folder.name, Service.deleted_at.is_(None)
+            )
+        )
+        if service_id is None:
+            logger.info("Service %s was deleted, skipping its guides", folder.name)
+            continue
+
+        # From Z to A, because the app lists the newest guide first.
+        for path in sorted(folder.glob("*.md"), reverse=True):
+            try:
+                await guides.upload(
+                    service_id,
+                    filename=path.name,
+                    content=path.read_bytes(),
+                    title=None,   # the file is named after the alert
+                    uploaded_by=uploaded_by,
+                )
+                queued += 1
+            except ConflictError:
+                logger.debug("Guide %s already exists, skipping", path.stem)
+
+        logger.info("Guides for %s are in place", folder.name)
+
+    return queued
 
 
 if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s  %(message)s")
+    # Would be one line for each of a hundred guides.
+    logging.getLogger("app.services.guide").setLevel(logging.WARNING)
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
