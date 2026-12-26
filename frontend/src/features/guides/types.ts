@@ -38,6 +38,23 @@ export interface Guide {
   created_at: string
 }
 
+/** One piece of a guide, as the search returns it. */
+export interface SearchResult {
+  chunk_id: number
+  guide_id: number
+  guide_title: string
+  page_number: number | null
+  section: string | null
+  content: string
+  similarity: number
+}
+
+export interface SearchResponse {
+  query: string
+  results: SearchResult[]
+  total: number
+}
+
 /** Must match MAX_UPLOAD_BYTES in the backend's settings. */
 export const MAX_UPLOAD_BYTES = 20 * 1024 * 1024
 

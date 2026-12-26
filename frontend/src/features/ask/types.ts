@@ -1,5 +1,7 @@
 /** Types mirroring the backend's question-answering schemas. */
 
+import type { SearchResult } from '../guides/types'
+
 export interface Citation {
   /**
    * Matches the `[n]` marker in the answer text.
@@ -51,6 +53,15 @@ export interface AskResponse {
   retrieved_count: number
   usage: { input_tokens: number; output_tokens: number }
 }
+
+/**
+ * What came of a question: an answer, or the guides themselves.
+ *
+ * The second one is for when there is no AI to write an answer. See `useAsk`.
+ */
+export type AskOutcome =
+  | { kind: 'answer'; response: AskResponse }
+  | { kind: 'guides'; reason: string; results: SearchResult[] }
 
 export interface AskRequest {
   question: string
